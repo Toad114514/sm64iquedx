@@ -35,7 +35,7 @@ src/pc/sm64iquedx/
 | `sm64iquedx_intro_data.c` | 标题画面显示列表 |
 | `data/` | 编码映射、字库约束、固定标签与对话索引 |
 | `lang/` | 界面文本，每个语言一个 ini |
-| `tools/` | `make_patches.py`（补丁生成）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁自检）、`package.sh`（打包入口） |
+| `tools/` | `make_patches.py`（补丁生成，含真 `git apply` 自检）、`preflight.sh`（按 `upstream.txt` 的 pin 预检补丁）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁静态检查）、`package.sh`（打包入口） |
 | `platform/` | 各平台打包脚本，由 `tools/package.sh` 调用 |
 
 ## 上游补丁
@@ -78,9 +78,37 @@ python3 tools/make_patches.py \
 桌面补丁来自桌面基线；Android 变体不是重新 diff，而是把桌面补丁**移植**到
 Android 基线上再 diff，因此两个平台的改动内容必然一致，只有上下文不同。
 
-每个补丁生成后都自检：把它重新落到原版上，结果必须逐字节等于结果树，否则
-生成中止。`markers.txt` 里的已应用标记由生成器从补丁新增行里自动挑选，
-取一条原版中不存在的行。
+每个补丁生成后都自检两遍，任何一遍不过就中止：
+
+1. **自家移植器复算**：把补丁重新落到原版上，结果必须逐字节等于结果树。
+   它失败时能报出"第几个 hunk 丢了"，用于快速定位。
+2. **真 `git apply` 落地**：在临时目录铺一份原版文件，跑
+   `git apply -p1`，再逐字节比对。这一道不能省 —— 移植器为了跨分支移植允许
+   锚点定位、允许丢弃尾部上下文，宽容度高于安装；补丁的 hunk 上下文与真实
+   上游不符时（`Android.mk` 就出过：上游把那几行 `LOCAL_CFLAGS` 改成了单行，
+   而该补丁只在 Android 目标应用，桌面目标无感），移植器照样成功，装机才炸。
+
+`markers.txt` 里的已应用标记由生成器从补丁新增行里自动挑选，取一条原版中
+不存在的行。
+
+### 预检补丁
+
+生成期的自检只能证明"补丁对不对得起生成它的那份基线"。补丁真正要装的是
+`upstream.txt` 钉住的那个 commit，所以发布前还要再验一次：
+
+```sh
+sh tools/preflight.sh
+```
+
+它按 `upstream.txt` 浅取四个目标（原版 / 汉化版 / Android 原版 / Android
+汉化版），把本模块拷进 `src/pc/sm64iquedx`，跑 `install.sh --dry-run --strict`，
+再断言实际检查的补丁数等于 `markers.txt` 里该平台的条数（桌面 24、Android
+25）。四条断言缺一不可：只看退出码的话，路径写错导致一个补丁都没跑也会绿；
+不带 `--strict` 的话，`patch --fuzz=2` 会把 1~2 行的上下文漂移糊过去 —— 实测
+把某条补丁的上下文行改成原文不存在的内容，宽松模式照样 25/25 全绿。
+
+GitHub 默认不允许按 sha 浅取，脚本会退化为浅取默认分支再 `--deepen` 加深，
+直到 pin 的 commit 落进历史；取不到就明确报错，不会"验默认分支最新"糊过去。
 
 ### 生成语言表
 
@@ -110,12 +138,18 @@ Russian、Spanish。新增语言时补一份 ini 再重跑生成器即可。
 --no-submodule
 --djui_modern
 --dry-run
+--strict
 --revert
 [分支]
 ```
 
 `--djui_modern` 表示目标源码树里已经装了 djui_modern，这时改用它的专用
 补丁（`Makefile` / `Android.mk` 的 `SRC_DIRS` 行两边都要改）。
+
+`--strict` 关掉第二级 `patch` 兜底，只有 `git apply` 的精确匹配才算过。装机时
+宽松是对的（能装上比装不上强），但预检和生成期校验必须严格：靠 fuzz 装上的
+补丁，实质是上下文已经对不上原文、按邻近行猜着插进去的。`tools/preflight.sh`
+固定用 `--strict`。
 
 模块随整个仓库挂载（或手动放置）到目标源码树，补丁由 `install.sh` 从模块目录
 读取并应用。界面文本不需要安装步骤：`lang/*.ini` 由 `tools/make_lang_c.py`
@@ -177,6 +211,11 @@ windows / macOS arm64+intel / android），每个都是同一个形状：
 流水线里不放任何离线自测：那些脚本测的是仓库本身而不是产物，要跑就在本机跑。
 保留在流水线里的断言只有产物级的几条：aarch64 的 `.deb` 架构必须是 `arm64`、
 macOS 的 `.app` 不能链回 brew 的库。
+
+另有一条独立的 `.github/workflows/preflight.yml`：每周一（以及改了 `patches/`、
+`install.sh`、`upstream.txt`、`tools/preflight.sh` 时）跑 `tools/preflight.sh`，
+外加 `check_patch_integrity.py` 的静态检查。它不编译、几十秒到几分钟结束，
+作用是上游漂移的哨兵 —— 五个平台的编译要跑很久，而上游一改就红能省掉那段时间。
 
 ## 改动上游 hook
 

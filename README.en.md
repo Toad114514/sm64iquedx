@@ -114,11 +114,42 @@ Module source files are at the repository root. `data/` holds glyph encoding,
 texture constraints and fixed labels, `lang/` holds one ini per language.
 Upstream hooks are stored as `patches/NN-file.patch`; idempotence is tracked in
 `patches/markers.txt`. `platform/` holds the packaging scripts and
-`tools/package.sh` is their entry point; the rest of `tools/` builds the patches
-and the compiled language table.
+`tools/package.sh` is their entry point; `tools/preflight.sh` checks the patch
+set against the upstreams pinned in `upstream.txt`; the rest of `tools/` builds
+the patches and the compiled language table.
 
 See [patches/README.md](patches/README.md) and
 [docs/LAYOUT.en.md](docs/LAYOUT.en.md) for details.
+
+## Patch preflight
+
+Patches break when upstream drifts: the moment a hunk's context no longer
+matches, installation fails — while the machine that generated the patches may
+notice nothing at all (some patches only apply to the Android target, so the
+desktop target never exercises them).
+
+```sh
+sh tools/preflight.sh                        # vanilla / Chinese / Android / Android-Chinese
+sh tools/preflight.sh --targets cn           # one target only
+sh tools/preflight.sh --tree ~/sm64coopdx    # check an existing tree instead
+```
+
+It shallow-fetches each upstream at the exact commit pinned in `upstream.txt`
+(deepening until that commit is reachable), copies this module in, runs
+`install.sh --dry-run --strict` (a `git apply --check` per patch), then asserts
+that the number of patches actually checked equals the number `markers.txt`
+declares for that platform — otherwise a wrong path or a silently skipped patch
+would also look green. No compilation, results in minutes.
+
+Why `--strict`: during a real install `install.sh` falls back to
+`patch --fuzz=2` (being installable beats being strict). But fuzz means the
+context no longer matches the original file and the patch is placed by guesswork
+against neighbouring lines. Before a release those "not broken yet" patches have
+to surface, so preflight forbids fuzz.
+
+`.github/workflows/preflight.yml` runs it weekly and whenever the patch set
+changes: a sentinel independent of the five-platform build, so upstream drift
+shows up as a red check long before release.
 
 ## License
 

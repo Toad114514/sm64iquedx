@@ -34,7 +34,7 @@ store complete modified upstream files.
 | `sm64iquedx_intro_data.c` | title-screen display lists |
 | `data/` | encoding tables, texture constraints, fixed labels and the dialog index |
 | `lang/` | UI text, one ini per language |
-| `tools/` | `make_patches.py` (patch generation), `make_lang_c.py` (language table), `check_patch_integrity.py` (patch self-check), `package.sh` (packaging entry point) |
+| `tools/` | `make_patches.py` (patch generation, with a real `git apply` self-check), `preflight.sh` (preflights the patch set against the pins in `upstream.txt`), `make_lang_c.py` (language table), `check_patch_integrity.py` (static patch checks), `package.sh` (packaging entry point) |
 | `platform/` | per-platform packaging scripts, invoked by `tools/package.sh` |
 
 ## Patches
@@ -85,11 +85,49 @@ diffed from scratch: the desktop patch is *ported* onto the Android baseline
 and diffed there, so both platforms carry the same change and differ only in
 context.
 
-Every patch is self-checked after generation: it is applied back onto the
-original file and the result must match the result tree byte for byte, or the
-generation aborts. `markers.txt` is written at the same time; its marker is
-picked automatically from the lines the patch adds, choosing one that does not
-occur in the original file.
+Every patch is self-checked twice after generation; failing either check aborts
+the run:
+
+1. **Re-applied by the porter**: the patch is put back onto the original file
+   and must match the result tree byte for byte. When it fails it names the
+   hunk that went missing, which is what makes diagnosis fast.
+2. **Applied by real `git apply`**: the original file is laid out in a scratch
+   directory, `git apply -p1` runs there, and the result is compared byte for
+   byte. This one cannot be skipped — the porter tolerates anchor-based
+   placement and dropped trailing context so that it can move changes between
+   branches, which is far looser than installation. When a hunk's context does
+   not exist upstream (this happened to `Android.mk`: upstream collapsed those
+   `LOCAL_CFLAGS` lines into one, and the patch only applies on the Android
+   target, so the desktop target never noticed), the porter still reports
+   success and the failure only surfaces during installation.
+
+`markers.txt` is written at the same time; its marker is picked automatically
+from the lines the patch adds, choosing one that does not occur in the original
+file.
+
+### Preflighting the patch set
+
+Generation-time checks only prove that the patches agree with the baseline they
+were generated from. What they actually have to install onto is the commit
+pinned in `upstream.txt`, so run one more check before releasing:
+
+```sh
+sh tools/preflight.sh
+```
+
+It shallow-fetches the four targets (vanilla, Chinese, Android vanilla, Android
+Chinese) at the pinned commits, copies this module into
+`src/pc/sm64iquedx`, runs `install.sh --dry-run --strict`, and then asserts that
+the number of patches actually checked equals what `markers.txt` declares for
+that platform (24 desktop, 25 Android). All of those assertions matter: with only
+the exit code, a wrong path that checks nothing at all would still look green;
+without `--strict`, `patch --fuzz=2` swallows one or two lines of context drift —
+replacing a context line in one patch with text that does not exist upstream still
+yielded a green 25/25 in relaxed mode.
+
+GitHub refuses to fetch a bare sha, so the script falls back to a shallow fetch
+of the default branch and `--deepen`s until the pinned commit becomes reachable;
+if it never does, it fails loudly rather than quietly checking the branch tip.
 
 With `--djui-modern`, the generator additionally produces the `.djui_modern.patch`
 variants for every target djui_modern also changes.
@@ -119,6 +157,7 @@ means dropping in one more ini and rerunning the generator.
 --no-submodule
 --djui_modern
 --dry-run
+--strict
 --revert
 [branch]
 ```
@@ -126,6 +165,13 @@ means dropping in one more ini and rerunning the generator.
 `--djui_modern` states that the target tree already has djui_modern installed;
 the dedicated patches are used then, because both modules change the same
 `SRC_DIRS` line of `Makefile` / `Android.mk`.
+
+`--strict` disables the second-tier `patch` fallback: only an exact
+`git apply` match counts. Leniency is right for installation (installable beats
+perfect), but preflight and generation-time checks must be strict — a patch that
+only applies with fuzz has context that no longer matches the original file and
+is being placed by guesswork against neighbouring lines.
+`tools/preflight.sh` always passes `--strict`.
 
 The module is mounted (or placed) into the target tree as a whole; `install.sh`
 reads the patches from the module directory and applies them. UI text needs no
@@ -191,6 +237,13 @@ No offline self-tests run in CI: they test the repository, not the artefacts;
 run them locally. The only assertions kept are artefact-level ones: the aarch64
 `.deb` architecture must be `arm64`, and the macOS `.app` must not link against
 brew libraries.
+
+There is also a separate `.github/workflows/preflight.yml`: every Monday (and
+whenever `patches/`, `install.sh`, `upstream.txt` or `tools/preflight.sh`
+change) it runs `tools/preflight.sh` plus the static
+`check_patch_integrity.py`. It compiles nothing and finishes in seconds to
+minutes; it is the upstream-drift sentinel, so a moved upstream turns red long
+before the five-platform build would have finished.
 
 ## Editing upstream hooks
 

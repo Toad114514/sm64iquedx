@@ -120,7 +120,8 @@ patches/NN-文件.patch        上游 hook 补丁
 patches/markers.txt          补丁幂等校验
 platform/                    发布包脚本（deb / rpm / pacman / dmg / setup.exe / zip）
 tools/package.sh             打包入口：收集 dist/ 并调 platform/ 脚本
-tools/                       补丁生成、语言表生成与校验脚本
+tools/preflight.sh           补丁预检：把 patches/ 装到上游 pin 的 commit 上
+tools/                       补丁生成、语言表生成与静态校验脚本
 ```
 
 补丁列表见 [patches/README.md](patches/README.md)，开发约定见
@@ -130,6 +131,30 @@ tools/                       补丁生成、语言表生成与校验脚本
 
 工作流先安装 `djui_modern`，再在同一个上游树中安装本项目，最后执行游戏构建。
 两个模块各自维护补丁和 markers，不在 workflow 中重复拼接上游源码。
+
+## 补丁预检
+
+补丁的敌人是上游漂移：hunk 上下文一对不上，装机当场失败，而生成补丁的机器
+可能毫无感觉（某些补丁只在 Android 目标应用，桌面目标压根不走它）。
+
+```sh
+sh tools/preflight.sh                        # 原版 / 汉化版 / Android 版 / Android 汉化版
+sh tools/preflight.sh --targets cn           # 只验一个
+sh tools/preflight.sh --tree ~/sm64coopdx    # 改验一棵现成的树
+```
+
+它按 `upstream.txt` 钉的 commit 浅取干净上游树，把本模块拷进去，跑
+`install.sh --dry-run --strict`（逐补丁 `git apply --check`），再断言"实际检查
+的补丁数"等于 `markers.txt` 里该平台应检的条数 —— 否则路径写错、补丁被静默
+跳过也会绿。
+
+为什么加 `--strict`：装机时 `install.sh` 会退到 `patch --fuzz=2` 兜底（能装上
+比装不上强），但 fuzz 意味着上下文已经对不上原文、补丁是靠邻近行猜着插进去
+的。发布前必须让这种"只是还没崩"的补丁现形，所以预检不允许 fuzz。
+不编译，几分钟出结果。
+
+`.github/workflows/preflight.yml` 每周一自动跑一次，改补丁时也会跑。它是一道
+独立于编译的哨兵：上游一漂移就红，不用等五个平台的编译都跑完。
 
 ## 说明
 
