@@ -21,6 +21,7 @@ USE_SUBMODULE=1
 USE_DJUI_MODERN=0
 DRY_RUN=0
 REVERT=0
+STRICT=0
 TARGET="desktop"
 
 usage() {
@@ -37,6 +38,7 @@ usage() {
   --no-submodule       不操作 git，只检查或应用补丁
   --djui_modern       目标树已装 djui_modern，改用它的专用补丁
   --dry-run            只检查补丁兼容性，不写入文件
+  --strict             只认 git apply 的精确匹配，不用 patch 的 fuzz 兜底
   --revert             反向应用补丁
   -h, --help           显示帮助
 
@@ -53,6 +55,7 @@ while [ $# -gt 0 ]; do
         --no-submodule) USE_SUBMODULE=0; shift ;;
         --djui_modern) USE_DJUI_MODERN=1; shift ;;
         --dry-run)      DRY_RUN=1; shift ;;
+        --strict)       STRICT=1; shift ;;
         --revert)       REVERT=1; shift ;;
         -h|--help)      usage; exit 0 ;;
         -*)
@@ -213,6 +216,10 @@ fi
 # 兼容性由"分级 + markers.txt 事后校验"共同保证：
 # 上游上下文轻微漂移时 fuzz=2 能接住；真的插错位置时，
 # 主循环会用标记复核并回滚该补丁，不会留下半坏的源码树。
+#
+# --strict 关掉第二级：只有 git apply 的精确匹配才算过。
+# 给补丁预检（tools/preflight.sh）用 —— 装机时 fuzz 是好事（用户能装上比装不上强），
+# 但发布前必须知道"这条补丁其实已经对不上原文了"，否则漂移会一路攒到某天彻底崩掉。
 apply_one() {
     p="$1"; rev="$2"
 
@@ -229,6 +236,8 @@ apply_one() {
             fi
         fi
     fi
+
+    [ "$STRICT" = "1" ] && return 1
 
     if [ "$HAVE_PATCH" = "1" ]; then
         for fz in 0 2; do

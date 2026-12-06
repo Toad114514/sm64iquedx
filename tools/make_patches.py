@@ -29,10 +29,15 @@ Android 分支的原版文件与桌面版有局部结构差异，逐个 hunk 套
 注意：
   · 只处理 TARGET_FILES 中登记的文件。
   · 生成前将两边行尾统一为 LF，避免行尾差异干扰补丁内容。
-  · 每个补丁生成后都要自检：把它重新落到原版上，结果必须逐字节等于工作树。
+  · 每个补丁生成后都要自检两次：一次用自己的 hunk 移植器复算（快，能指出
+    是第几个 hunk 出问题），一次用真正的 `git apply` 落到原版上并逐字节比对
+    （和 install.sh 的一级通道一致）。后者不能省 —— 移植器允许锚点定位、
+    丢弃尾部上下文，宽容度高于安装，`Android.mk` 那种"上下文压根不存在"
+    的补丁它能套成功，装机时才炸。
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 
@@ -268,6 +273,75 @@ def reapply_patch_to(src_text, patch_text):
     return "\n".join(lines), None
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+#  用真正的 git apply 复核。
+#
+#  上面那个 reapply_patch_to() 是"把补丁搬到另一份源文件上"的移植工具，
+#  允许锚点定位、允许丢弃尾部上下文 —— 宽容度远高于安装时的第一级通道。
+#  于是出现过这样的情况：补丁的 hunk 上下文与真实上游根本不符（`Android.mk`
+#  的 `LOCAL_CFLAGS` 段被上游改写成了单行），移植器照样返回成功，PC 目标
+#  也不应用该补丁所以本地无感，只有 Android CI 装到一半才炸。
+#
+#  结论：补丁能不能装，只能问 git apply。这里在临时目录里铺一份原版文件，
+#  真应用一遍，再与期望结果逐字节比对（比 --check 更强：--check 只验上下文，
+#  不验"改出来的东西对不对"）。
+# ─────────────────────────────────────────────────────────────────────────────
+
+def verify_with_git_apply(rel, old_bytes, patch_text, expect_bytes):
+    """在临时树里真跑 `git apply`，结果必须逐字节等于 expect_bytes。
+
+    返回 (ok, 错误信息)。临时目录建在系统临时区，只放一个被测文件和一个补丁。
+    """
+    git = shutil.which("git")
+    if git is None:
+        return False, "找不到 git，无法用真正的 git apply 复核"
+
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="mkpatch.") as td:
+        target = os.path.join(td, rel)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(target, "wb") as f:
+            f.write(old_bytes)
+
+        pf = os.path.join(td, ".candidate.patch")
+        with open(pf, "w", encoding="utf-8", newline="\n") as f:
+            f.write(patch_text)
+
+        r = subprocess.run([git, "apply", "-p1", "--whitespace=nowarn", ".candidate.patch"],
+                           cwd=td, capture_output=True)
+        if r.returncode != 0:
+            msg = r.stderr.decode("utf-8", "replace").strip().splitlines()
+            return False, "git apply 拒绝：" + (msg[0] if msg else "未知原因")
+
+        with open(target, "rb") as f:
+            got = f.read()
+        if got != expect_bytes:
+            return False, "git apply 结果与期望不一致（%d 字节 vs %d 字节）" % (
+                len(got), len(expect_bytes))
+    return True, None
+
+
+def selfcheck(rel, old_bytes, patch_text, expect_bytes, label=""):
+    """两道自检合一：自家移植器复算 + 真 git apply 落地。
+
+    移植器先跑，是为了在失败时能报出"第几个 hunk 丢了"；git apply 是最终判据。
+    返回 None 表示通过，否则返回可打印的错误信息。
+    """
+    tag = ("（%s）" % label) if label else ""
+    recheck, err = reapply_patch_to(old_bytes.decode("utf-8", "surrogateescape"), patch_text)
+    if err is not None:
+        return "自家移植器复算失败%s：%s" % (tag, err)
+    if recheck != expect_bytes.decode("utf-8", "surrogateescape"):
+        return "自家移植器复算结果不一致%s" % tag
+
+    ok_real, real_err = verify_with_git_apply(rel, old_bytes, patch_text, expect_bytes)
+    if not ok_real:
+        return "真 git apply 复核失败%s：%s" % (tag, real_err)
+    return None
+
+
 def find_djui_modern_patch(djui_dir, rel, android):
     """在 djui_modern 的补丁集里找它对某个目标文件的改动。
 
@@ -307,8 +381,13 @@ def make_djui_modern_variant(rel, base_text, result_text):
     variant = make_patch(rel,
                          base_text.encode("utf-8", "surrogateescape"),
                          result_text.encode("utf-8", "surrogateescape"))
-    recheck, err = reapply_patch_to(base_text, variant)
-    if err is not None or recheck != result_text:
+    err = selfcheck(rel,
+                    base_text.encode("utf-8", "surrogateescape"),
+                    variant,
+                    result_text.encode("utf-8", "surrogateescape"),
+                    label="djui_modern 变体")
+    if err is not None:
+        print("  !! %s %s" % (rel, err))
         return None
     return variant
 
@@ -366,10 +445,10 @@ def main():
         # ── 桌面版补丁 ──
         p = make_patch(rel, up, cur)
 
-        # ── 自检：把补丁重新落到"桌面原版"上，必须逐字节等于当前工作树 ──
-        recheck, recheck_err = reapply_patch_to(up.decode("utf-8", "surrogateescape"), p)
-        if recheck_err is not None or recheck != cur.decode("utf-8", "surrogateescape"):
-            print("  !! %s 自检失败（%s），已中止" % (rel, recheck_err or "结果不一致"))
+        # ── 自检：自己的移植器复算 + 真 git apply 落地，必须逐字节等于当前工作树 ──
+        err = selfcheck(rel, up, p, cur, label="桌面")
+        if err is not None:
+            print("  !! %s 自检失败：%s，已中止" % (rel, err))
             return 2
 
         name = "%02d-%s.patch" % (i, base)
@@ -434,10 +513,9 @@ def main():
             p2 = make_patch(rel, and_bytes, merged)
 
             # 自检：Android 变体落回 Android 原版，结果必须逐字节等于移植结果
-            recheck2, recheck2_err = reapply_patch_to(and_text, p2)
-            if recheck2_err is not None or recheck2 != merged_text:
-                print("  !! %s 的 Android 变体自检失败（%s），已中止"
-                      % (rel, recheck2_err or "结果不一致"))
+            err = selfcheck(rel, and_bytes, p2, merged, label="Android 变体")
+            if err is not None:
+                print("  !! %s 自检失败：%s，已中止" % (rel, err))
                 return 2
 
             name2 = "%02d-%s.android.patch" % (i, base)
@@ -509,9 +587,9 @@ def main():
         cur = align_eol(up, cur)
 
         p = make_patch(rel, up, cur)
-        recheck, recheck_err = reapply_patch_to(up.decode("utf-8", "surrogateescape"), p)
-        if recheck_err is not None or recheck != cur.decode("utf-8", "surrogateescape"):
-            print("  !! %s 自检失败（%s），已中止" % (rel, recheck_err or "结果不一致"))
+        err = selfcheck(rel, up, p, cur, label="Android.mk")
+        if err is not None:
+            print("  !! %s 自检失败：%s，已中止" % (rel, err))
             return 2
 
         base = os.path.basename(rel)

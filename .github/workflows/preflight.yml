@@ -1,0 +1,67 @@
+name: Patch preflight
+
+# 补丁预检：不编译，只把 patches/ 装到 upstream.txt 钉住的那个 commit 上，
+# 逐条 `git apply --check`。
+#
+# 为什么单独一条流水线而不是塞进 Build：
+#   · 它不产出任何东西，几十秒到几分钟就完，塞进 Build 只是白等五个平台；
+#   · 它真正的用途是「上游动了」的哨兵 —— 每周跑一次，上游一漂移就红，
+#     在有人发版之前先把问题暴露出来；
+#   · 改补丁/改 install.sh 时也立刻跑一次，比等五个平台的编译快得多。
+#
+# 四个目标：原版 CoopDX、汉化版、Android 原版、Android 汉化版。
+# 都是 depth=1 浅取，不拉历史。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 1'      # 每周一 03:00 UTC
+  push:
+    paths:
+      - 'patches/**'
+      - 'install.sh'
+      - 'upstream.txt'
+      - 'tools/preflight.sh'
+      - 'tools/make_patches.py'
+      - '.github/workflows/preflight.yml'
+  pull_request:
+    paths:
+      - 'patches/**'
+      - 'install.sh'
+      - 'upstream.txt'
+      - 'tools/preflight.sh'
+      - 'tools/make_patches.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 克隆树与日志都落工作区，artifacts 才不会因为路径在 workspace 之外取不到
+  PREFLIGHT_TMP: ${{ github.workspace }}/.preflight
+
+jobs:
+  preflight:
+    name: 补丁兼容性
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout sm64iquedx
+        uses: actions/checkout@v4
+
+      - name: 静态检查（补丁行列数 / 头文件归属）
+        run: python3 tools/check_patch_integrity.py
+
+      - name: 预检（四个上游目标）
+        run: sh tools/preflight.sh
+
+      - name: 失败时保留日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preflight-logs
+          path: .preflight/sm64iquedx-preflight/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
