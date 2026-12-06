@@ -84,13 +84,38 @@ argument:
 curl -LSs https://raw.githubusercontent.com/Shangshanruo666/sm64iquedx/main/install.sh   | bash -s main --root /path/to/sm64coopdx
 ```
 
+## Packaging
+
+Once the game is built (`build/us_pc/` holds the artefacts), `tools/package.sh`
+collects them into `dist/` using the upstream release file list and then calls
+`platform/<platform>/mk*.sh`:
+
+```sh
+# everything this host can produce (Linux: deb/rpm/arch/zip,
+# Windows: setup.exe/zip, macOS: dmg/zip); missing tools only warn
+sh tools/package.sh -f all
+
+# a single format
+sh tools/package.sh -f deb
+sh tools/package.sh -f zip
+
+# Android: collect the Gradle output into dist/
+sh tools/package.sh -f no --apk
+```
+
+Options: `--root` (source tree), `--build` (defaults to `build/us_pc`, falls back
+to `build-*/us_pc`), `--dist`, `--version` (defaults to `version` in
+`upstream.txt`). Packages land in the **source tree root** next to `dist/`,
+never inside the module directory.
+
 ## Layout
 
 Module source files are at the repository root. `data/` holds glyph encoding,
 texture constraints and fixed labels, `lang/` holds one ini per language.
 Upstream hooks are stored as `patches/NN-file.patch`; idempotence is tracked in
-`patches/markers.txt`. `tools/` builds the patches and the compiled language
-table.
+`patches/markers.txt`. `platform/` holds the packaging scripts and
+`tools/package.sh` is their entry point; the rest of `tools/` builds the patches
+and the compiled language table.
 
 See [patches/README.md](patches/README.md) and
 [docs/LAYOUT.en.md](docs/LAYOUT.en.md) for details.

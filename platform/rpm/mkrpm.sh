@@ -21,7 +21,9 @@ if [ "${1:-}" = "--print" ]; then
     shift
 fi
 
-dist=${1:-$repo/dist}
+# 见 DEBIAN/mkdeb.sh 的同名说明：IQDX_OUT_ROOT 由 tools/package.sh 注入。
+out_root=${IQDX_OUT_ROOT:-$repo}
+dist=${1:-$out_root/dist}
 version=${2:-1.5.1}
 
 if [ ! -x "$dist/sm64coopdx" ]; then
@@ -39,7 +41,10 @@ mkdir -p "$stage/opt/sm64coopdx-iquedx" \
          "$stage/usr/share/applications" \
          "$stage/usr/share/icons/hicolor/256x256/apps"
 
-cp -a "$dist/." "$stage/opt/sm64coopdx-iquedx/"
+# cp -a 要保留时间戳，overlayfs / 网络盘上会因 utime 失败退 1（配 set -e 直接
+# 打断打包，看起来像「打包脚本坏了」）。时间戳对包内容没意义，退一步纯拷贝。
+cp -a "$dist/." "$stage/opt/sm64coopdx-iquedx/" ||
+    cp -R "$dist/." "$stage/opt/sm64coopdx-iquedx/"
 
 # desktop 文件里的 Exec 默认就指向 /opt/sm64coopdx-iquedx/sm64coopdx；
 # 这里再 sed 一遍，避免以后改默认路径时静默漂移（与 PKGBUILD / mkdeb.sh 一致）。
@@ -95,7 +100,7 @@ if [ -z "$rpmfile" ]; then
     exit 1
 fi
 
-out=$repo/$(basename "$rpmfile")
+out=$out_root/$(basename "$rpmfile")
 cp "$rpmfile" "$out"
 echo "已生成 $out"
 echo "安装：sudo dnf install $out 或者 openSUSE: sudo zypper in $out"

@@ -9,7 +9,9 @@
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-dist=${1:-$repo/dist}
+# 见 DEBIAN/mkdeb.sh 的同名说明：IQDX_OUT_ROOT 由 tools/package.sh 注入。
+out_root=${IQDX_OUT_ROOT:-$repo}
+dist=${1:-$out_root/dist}
 version=${2:-}
 
 if [ ! -d "$dist" ]; then
@@ -35,7 +37,7 @@ esac
 
 # 文件名带架构：x86_64 和 aarch64 的包同名的话，下载下来分不清
 arch=$(uname -m)
-out=$repo/sm64iquedx-${version}-${os}-${arch}-portable.zip
+out=$out_root/sm64iquedx-${version}-${os}-${arch}-portable.zip
 rm -f "$out"
 
 # -q 安静、-r 递归；在成品目录里 . 打进去，解压出来就是一层平铺的文件

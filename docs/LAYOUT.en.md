@@ -34,7 +34,8 @@ store complete modified upstream files.
 | `sm64iquedx_intro_data.c` | title-screen display lists |
 | `data/` | encoding tables, texture constraints, fixed labels and the dialog index |
 | `lang/` | UI text, one ini per language |
-| `tools/` | patch generation, language table generation and patch checking |
+| `tools/` | `make_patches.py` (patch generation), `make_lang_c.py` (language table), `check_patch_integrity.py` (patch self-check), `package.sh` (packaging entry point) |
+| `platform/` | per-platform packaging scripts, invoked by `tools/package.sh` |
 
 ## Patches
 
@@ -132,16 +133,64 @@ install step: `tools/make_lang_c.py` compiles `lang/*.ini` into
 `sm64iquedx_lang_data.h` and it is built with the module. A language that lacks
 a key falls back to English at runtime.
 
+## Packaging
+
+`install.sh` only installs the module; it neither builds nor packages.
+`tools/package.sh` does the packaging:
+
+1. Collect `build/us_pc/` into `<source tree>/dist/` following the upstream
+   release file list: `dynos`, `lang`, `mods`, `palettes`, the main executable,
+   `coopdx_updater`, `coop.map`, plus `*.so` / `*.dll` / `*.dylib`. The whole
+   directory cannot be packaged — it also holds `.o` files and asset
+   intermediates. On macOS the `.app`'s `Contents/MacOS` and
+   `Contents/Resources` are flattened together; on aarch64 the upstream
+   `sm64coopdx.arm` is renamed to `sm64coopdx` (both the launcher and the
+   packaging scripts look for that name).
+2. Call `platform/<platform>/mk*.sh` according to `-f`: `deb` / `rpm` / `arch` /
+   `mac` / `setup` (Windows only, needs `ISCC.exe`) / `zip`. `all` means "every
+   format this host can produce", missing tools only warn; `auto` picks one from
+   the distribution.
+
+```sh
+sh tools/package.sh -f all
+sh tools/package.sh -f deb                      # .deb only
+sh tools/package.sh -f no --apk                 # Android: collect Gradle output
+sh tools/package.sh --root ~/sm64coopdx --build build-debug/us_pc
+```
+
+After the refactor `platform/` lives in
+`<source tree>/src/pc/sm64iquedx/platform/`, so the "repository root" each
+script derives from `$0` is the module directory, not the source tree. That is
+why `package.sh` exports `IQDX_OUT_ROOT` pointing at the source tree; every
+`mk*.sh` starts with `out_root=${IQDX_OUT_ROOT:-$repo}`. Run them standalone
+(scripts still in `<tree>/platform/`) and the variable is unset, so nothing
+changes.
+
 ## Workflow
 
-`.github/workflows/build-total.yml` performs the same sequence for each target:
+`.github/workflows/build-total.yml` has five jobs (linux x86_64, linux aarch64,
+windows, macOS arm64+intel, android), all sharing the same shape:
 
-1. Check out the Chinese upstream.
-2. Run the `djui_modern` installer.
-3. Run this module's installer.
-4. Build the game.
+1. Check out the upstream (Chinese or vanilla, per the `upstream` input).
+2. Resolve build options: read `djmd_commit` from `upstream.txt` to pin
+   `djui_modern`; when `原版` (vanilla) is selected the frontend entry is turned
+   off automatically (the patches are based on the Chinese upstream and will not
+   apply) with a `::warning::`.
+3. Install `djui_modern`: clone at that commit, copy into
+   `src/pc/djui_modern/`, then run its `install.sh --no-submodule`. Not
+   `curl | bash` — that path relies on `git submodule add -b <ref>`, and `-b`
+   only accepts branch names, so pinning a commit fails.
+4. Install this module (`--no-submodule`, plus `--djui_modern` when
+   djui_modern is present).
+5. Build.
+6. Package (the Linux Arch package runs inside an archlinux container, because
+   `makepkg` refuses to run as root).
+7. Upload the artifact.
 
-Each module keeps its own patches and markers.
+No offline self-tests run in CI: they test the repository, not the artefacts;
+run them locally. The only assertions kept are artefact-level ones: the aarch64
+`.deb` architecture must be `arm64`, and the macOS `.app` must not link against
+brew libraries.
 
 ## Editing upstream hooks
 

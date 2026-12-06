@@ -72,6 +72,28 @@ sh src/pc/sm64iquedx/install.sh --no-submodule
 curl -LSs https://raw.githubusercontent.com/Shangshanruo666/sm64iquedx/main/install.sh   | bash -s main --root /path/to/sm64coopdx
 ```
 
+## 打包
+
+编译完成后（`build/us_pc/` 里有产物），用 `tools/package.sh` 出包。它先按上游
+发布包的文件清单收集成 `dist/`，再调 `platform/<平台>/mk*.sh`：
+
+```sh
+# 本机能打几种就打几种（Linux 是 deb/rpm/arch/zip，Windows 是 setup.exe/zip，
+# macOS 是 dmg/zip），缺工具只警告不中断
+sh tools/package.sh -f all
+
+# 只出某一种
+sh tools/package.sh -f deb
+sh tools/package.sh -f zip
+
+# Android：先把 Gradle 产物收进 dist/
+sh tools/package.sh -f no --apk
+```
+
+常用选项：`--root`（源码树）、`--build`（默认 `build/us_pc`，会兜底找
+`build-*/us_pc`）、`--dist`、`--version`（默认读 `upstream.txt` 的 `version`）。
+包与 `dist/` 一起落在**源码树根**，不会掉进模块目录。
+
 ## 仓库结构
 
 ```text
@@ -96,7 +118,8 @@ data/                        字体编码、贴图约束、固定标签与对话
 lang/                        界面文本，每个语言一个 ini
 patches/NN-文件.patch        上游 hook 补丁
 patches/markers.txt          补丁幂等校验
-platform/                    发布包脚本
+platform/                    发布包脚本（deb / rpm / pacman / dmg / setup.exe / zip）
+tools/package.sh             打包入口：收集 dist/ 并调 platform/ 脚本
 tools/                       补丁生成、语言表生成与校验脚本
 ```
 

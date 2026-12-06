@@ -48,7 +48,9 @@ if [ "${1:-}" = "--check" ]; then
     exit $?
 fi
 
-dist=${1:-$repo/dist}
+# 见 DEBIAN/mkdeb.sh 的同名说明：IQDX_OUT_ROOT 由 tools/package.sh 注入。
+out_root=${IQDX_OUT_ROOT:-$repo}
+dist=${1:-$out_root/dist}
 version=${2:-}
 
 [ -d "$dist" ] || {
@@ -126,7 +128,7 @@ export MSYS2_ARG_CONV_EXCL
 iscc_run() {
     set -- /Qp "/DMyAppVersion=$version" \
            "/DMySourceDir=$(win_path "$dist")" \
-           "/DMyOutputDir=$(win_path "$repo")"
+           "/DMyOutputDir=$(win_path "$out_root")"
     if [ "${iscc_run_lang:-cn}" = cn ] && [ -n "$cn_lang" ]; then
         set -- "$@" "/DMyCnLang=$(win_path "$cn_lang")"
     fi
@@ -146,12 +148,12 @@ if [ "$iscc_rc" -ne 0 ] && [ -n "$cn_lang" ]; then
 fi
 [ "$iscc_rc" -eq 0 ] || exit 1
 
-out=$repo/sm64iquedx-${version}-windows-${arch}-setup.exe
+out=$out_root/sm64iquedx-${version}-windows-${arch}-setup.exe
 if [ -f "$out" ]; then
     printf '已生成 %s\n' "$out"
 else
     # ISCC 成功但文件名和我们预期不一致（版本宏没生效之类），别假装成功
     printf '[x] ISCC 结束了但没看到 %s，检查上面的输出\n' "$out" >&2
-    ls -l "$repo"/*.exe 2>/dev/null >&2 || true
+    ls -l "$out_root"/*.exe 2>/dev/null >&2 || true
     exit 1
 fi

@@ -42,7 +42,9 @@ for arg in "$@"; do
     esac
 done
 
-dist=${dist:-$repo/dist}
+# 见 DEBIAN/mkdeb.sh 的同名说明：IQDX_OUT_ROOT 由 tools/package.sh 注入。
+out_root=${IQDX_OUT_ROOT:-$repo}
+dist=${dist:-$out_root/dist}
 version=${version:-1.5.1}
 
 # uname -m：Apple Silicon 上是 arm64，Intel 上是 x86_64
@@ -54,7 +56,7 @@ if [ ! -x "$dist/sm64coopdx" ]; then
     exit 1
 fi
 
-app=$repo/SM64CoopDeluxe.app
+app=$out_root/SM64CoopDeluxe.app
 # 只清我们自己生成的 .app；多写一层判断，避免路径被改坏时 rm 到别处。
 if [ -e "$app" ]; then
     case "$app" in
@@ -64,7 +66,10 @@ if [ -e "$app" ]; then
 fi
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp -a "$dist/." "$app/Contents/MacOS/"
+# cp -a 要保留时间戳，overlayfs / 网络盘上会因 utime 失败退 1（配 set -e 直接
+# 打断打包，看起来像「打包脚本坏了」）。时间戳对包内容没意义，退一步纯拷贝。
+cp -a "$dist/." "$app/Contents/MacOS/" ||
+    cp -R "$dist/." "$app/Contents/MacOS/"
 chmod +x "$app/Contents/MacOS/sm64coopdx"
 
 sed -e "s|@BUNDLE_NAME@|SM64CoopDeluxe|g" \
@@ -161,13 +166,13 @@ case "$mode" in
         exit 0
         ;;
     zip)
-        zipout=$repo/sm64coopdx-iquedx_${version}_macos-${arch}.zip
+        zipout=$out_root/sm64coopdx-iquedx_${version}_macos-${arch}.zip
         rm -f "$zipout"
         # ditto 能保留 macOS 的资源分支与权限；没有就退到普通 zip
         if command -v ditto >/dev/null 2>&1; then
             ditto -c -k --sequesterRsrc --keepParent "$app" "$zipout"
         elif command -v zip >/dev/null 2>&1; then
-            ( cd "$repo" && zip -qry "$zipout" "$(basename "$app")" )
+            ( cd "$out_root" && zip -qry "$zipout" "$(basename "$app")" )
         else
             echo "没有 ditto / zip，无法生成 .zip" >&2
             exit 1
@@ -179,7 +184,7 @@ case "$mode" in
             echo "缺少 pkgbuild（Xcode Command Line Tools），无法生成 .pkg" >&2
             exit 1
         fi
-        pkgout=$repo/sm64coopdx-iquedx_${version}_${arch}.pkg
+        pkgout=$out_root/sm64coopdx-iquedx_${version}_${arch}.pkg
         rm -f "$pkgout"
         # --component 会把 .app 原样装进 /Applications 并保留包结构
         pkgbuild --component "$app" \
@@ -201,7 +206,7 @@ case "$mode" in
         trap 'rm -rf "$stage"' EXIT INT TERM
         cp -a "$app" "$stage/"
         ln -s /Applications "$stage/Applications"
-        dmg=$repo/sm64coopdx-iquedx_${version}_macos-${arch}.dmg
+        dmg=$out_root/sm64coopdx-iquedx_${version}_macos-${arch}.dmg
         rm -f "$dmg"
         hdiutil create -quiet -volname "SM64 Coop Deluxe (iQue)" \
             -srcfolder "$stage" -ov -format UDZO "$dmg"

@@ -35,7 +35,8 @@ src/pc/sm64iquedx/
 | `sm64iquedx_intro_data.c` | 标题画面显示列表 |
 | `data/` | 编码映射、字库约束、固定标签与对话索引 |
 | `lang/` | 界面文本，每个语言一个 ini |
-| `tools/` | 补丁生成、语言表生成和补丁校验脚本 |
+| `tools/` | `make_patches.py`（补丁生成）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁自检）、`package.sh`（打包入口） |
+| `platform/` | 各平台打包脚本，由 `tools/package.sh` 调用 |
 
 ## 上游补丁
 
@@ -131,16 +132,51 @@ English。
 `upstream.txt` 记录生成当前补丁时所用的基线 commit，供对照参考，不作为安装
 时的版本约束。
 
+## 打包
+
+`install.sh` 只负责装模块，不编译也不打包。出包靠 `tools/package.sh`：
+
+1. 按上游发布包的文件清单把 `build/us_pc/` 收进 `<源码树>/dist/`：`dynos`
+   `lang` `mods` `palettes`、主程序、`coopdx_updater`、`coop.map`，以及
+   `*.so` / `*.dll` / `*.dylib`。不能整目录打包——`build/us_pc` 里还有大量
+   `.o` 与资源中间产物。macOS 的 `.app` 会把 `Contents/MacOS` 与
+   `Contents/Resources` 摊平合并；aarch64 上游的 `sm64coopdx.arm` 改名为
+   `sm64coopdx`（启动器和打包脚本都按这个名字找）。
+2. 按 `-f` 调 `platform/<平台>/mk*.sh`：`deb` / `rpm` / `arch` / `mac` /
+   `setup`（仅 Windows，需要 `ISCC.exe`）/ `zip`。`all` 是「本机能打几种打
+   几种」，缺工具只警告；`auto` 按发行版挑一种。
+
+```sh
+sh tools/package.sh -f all
+sh tools/package.sh -f deb                      # 只出 .deb
+sh tools/package.sh -f no --apk                 # Android：收 Gradle 产物
+sh tools/package.sh --root ~/sm64coopdx --build build-debug/us_pc
+```
+
+模块化之后 `platform/` 住在 `<源码树>/src/pc/sm64iquedx/platform/`，脚本自己
+算出来的「仓库根」是模块目录，不是源码树。所以 `package.sh` 用环境变量
+`IQDX_OUT_ROOT` 把输出根指到源码树；各 `mk*.sh` 的 `out_root=${IQDX_OUT_ROOT:-$repo}`
+就是为此。单独跑脚本（脚本还在 `<树>/platform/` 那种布局）时不设，行为不变。
+
 ## 工作流
 
-`.github/workflows/build-total.yml` 的每个平台都按以下顺序执行：
+`.github/workflows/build-total.yml` 五个 job（linux x86_64 / linux aarch64 /
+windows / macOS arm64+intel / android），每个都是同一个形状：
 
-1. 检出 sm64coopdx-Chinese 上游。
-2. 从 `djui_modern` 仓库调用其 `install.sh`。
-3. 从本仓库调用 `install.sh --root . --no-submodule`。
-4. 编译上游。
+1. 检出上游（汉化版或原版，由 `upstream` 输入决定）。
+2. `解析编译选项`：从 `upstream.txt` 读 `djmd_commit` 钉住 djui_modern 版本；
+   选「原版」时把前端入口自动关掉（补丁以汉化版为基线，装不上）并打 `::warning::`。
+3. 装 `djui_modern`：按 commit 克隆再拷进 `src/pc/djui_modern/`，然后跑它的
+   `install.sh --no-submodule`。不走 `curl | bash`——那条路径靠
+   `git submodule add -b <ref>`，而 `-b` 只认分支名，钉 commit 会失败。
+4. 装本模块（`--no-submodule`，装了 djui_modern 时加 `--djui_modern`）。
+5. 编译。
+6. 打包（Linux 的 Arch 包在 archlinux 容器里跑，因为 `makepkg` 拒绝 root）。
+7. 上传 artifact。
 
-两个模块各自使用自己的补丁集和 markers，互不复制源码。
+流水线里不放任何离线自测：那些脚本测的是仓库本身而不是产物，要跑就在本机跑。
+保留在流水线里的断言只有产物级的几条：aarch64 的 `.deb` 架构必须是 `arm64`、
+macOS 的 `.app` 不能链回 brew 的库。
 
 ## 改动上游 hook
 

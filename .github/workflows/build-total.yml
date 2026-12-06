@@ -2,20 +2,24 @@ name: Build
 
 # 一条流水线覆盖全部平台。
 #
-#   linux       ubuntu-22.04       x86_64
-#   windows     windows-latest     x86_64
-#   macos       macos-latest       arm64
-#   android     ubuntu-22.04       arm64-v8a / x86_64 → apk
+#   linux        ubuntu-22.04       x86_64 → deb / rpm / zip
+#   linux-arm    ubuntu-22.04-arm   aarch64 → deb / zip
+#   windows      windows-latest     x86_64 → setup.exe / zip
+#   macos        macos-latest       arm64 + x86_64 → dmg / zip
+#   android      ubuntu-22.04       arm64-v8a / x86_64 → apk
+#
+# Arch 包（.pkg.tar.zst）由 linux job 里一个 archlinux 容器单独打：ubuntu 没有
+# makepkg，而 makepkg 又拒绝 root，所以只能在容器里建普通用户跑。
 #
 # 编译选项由 workflow_dispatch 的输入拼出（见下面 on / env）：
-#   上游      汉化版 | 原版
-#   前端入口  开启 | 关闭（关闭即不安装 sm64iquedx，主菜单没有"神游豪华版"入口）
+#   上游        汉化版 | 原版
+#   前端入口    开启 | 关闭（关闭即不安装 sm64iquedx，主菜单没有"神游豪华版"入口）
 #   djui_modern 开启 | 关闭
 # push / PR 触发时三个输入不存在，走默认「汉化版 + 前端 + djui_modern」。
 #
-# djui_modern 自带字体，原版上游也能装。
-# sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上，
-# 所以选「原版」时必须关闭「前端入口」。
+# 每个 job 的固定形状：装依赖 → 装可选模块 → 装 sm64iquedx → 编译 → 打包 → 上传。
+# 离线自测（tools/*.py、scripts 里那些）刻意不放进流水线：它们测的是仓库里的
+# 脚本，不是产物；要跑就在本机手动跑。
 on:
   workflow_dispatch:
     inputs:
@@ -47,15 +51,18 @@ concurrency:
 # github.event.inputs 在 push/PR 下可用默认值兜底，且值始终是字符串。
 # 真分支使用非空串，避免空串被 || 当成假值。
 env:
-  DJUI_MODERN_REF: main
   IQDX_CHINESE: ${{ github.event.inputs.upstream || '汉化版' }}
   IQDX_FRONTEND: ${{ github.event.inputs.frontend || 'true' }}
   IQDX_DJUI: ${{ github.event.inputs.djui_modern || 'true' }}
+  # 产物名后缀：中文标识符在 artifact 名里难用，换成 cn/vanilla
+  IQDX_VARIANT: ${{ (github.event.inputs.upstream || '汉化版') == '汉化版' && 'cn' || 'vanilla' }}
 
 jobs:
   # ── Linux x86_64 ────────────────────────────────────────────────────────────
   build-linux:
+    name: Linux x86_64
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,40 +78,179 @@ jobs:
       - name: 安装依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git curl make python3 \
-            libglew-dev libsdl2-dev libz-dev libcurl4-openssl-dev zip
+          # rpm 提供 rpmbuild，只给 .rpm 用
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git curl make python3 patch zip \
+            libglew-dev libsdl2-dev libz-dev libcurl4-openssl-dev \
+            rpm
 
-      - name: 校验编译选项
+      - name: 解析编译选项
         run: |
-          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$IQDX_FRONTEND" = 'true' ]; then
-            echo "::error::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上。请关闭「前端入口」，或把「上游仓库」改回汉化版"
-            exit 1
-          fi
-          echo "上游：$IQDX_CHINESE ｜ 前端入口：$IQDX_FRONTEND ｜ djui_modern：$IQDX_DJUI"
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
 
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            # 补丁以汉化版上游为基线，原版装不上。以前这里直接 ::error:: 让整个
+            # job 变红；改成自动关前端，至少还能编出「原版 + djui_modern」。
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
+          fi
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+          echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+
+      # djui_modern 不用 `curl install.sh | bash`：那条路径靠 `git submodule add
+      # -b <ref>`，而 -b 只认分支名，钉 commit 会直接失败。这里按 commit 克隆
+      # 再拷进模块目录，和装 sm64iquedx 的方式一致，也才能真的钉住版本。
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
-        working-directory: sm64coopdx
         run: |
-          curl -LSs "https://raw.githubusercontent.com/Shangshanruo666/djui_modern/${DJUI_MODERN_REF}/install.sh" \
-            | bash -s "${DJUI_MODERN_REF}"
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule
 
       - name: 安装 sm64iquedx
-        if: env.IQDX_FRONTEND == 'true'
-        working-directory: sm64coopdx
+        if: env.IQDX_APPLY_FE == 'true'
         run: |
-          mkdir -p src/pc/sm64iquedx
-          cp -r ../sm64iquedx/. src/pc/sm64iquedx/
-          rm -rf src/pc/sm64iquedx/.git
-          sh src/pc/sm64iquedx/install.sh --no-submodule ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+            ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
         working-directory: sm64coopdx
         run: make -j"$(nproc)"
 
+      - name: 打包
+        working-directory: sm64coopdx
+        run: sh src/pc/sm64iquedx/tools/package.sh -f all
+
+      - name: 打包 Arch（ubuntu 没有 makepkg，进 archlinux 容器跑）
+        working-directory: sm64coopdx
+        run: |
+          docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/w" -w /w archlinux:latest bash -euc '
+              # 新容器第一次用 pacman 必须先建 keyring，否则包签名校验直接失败
+              pacman-key --init >/dev/null
+              pacman-key --populate archlinux >/dev/null
+              pacman -Sy --noconfirm --needed base-devel zip >/dev/null
+              # makepkg 拒绝 root
+              useradd -m builder
+              chown -R builder /w
+              su builder -c "sh src/pc/sm64iquedx/tools/package.sh -f arch"
+              chown -R "$HOST_UID:$HOST_GID" /w
+            '
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-x86_64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            sm64coopdx/*.deb
+            sm64coopdx/*.rpm
+            sm64coopdx/*.pkg.tar.*
+            sm64coopdx/*.zip
+
+  # ── Linux aarch64 ───────────────────────────────────────────────────────────
+  build-linux-arm:
+    name: Linux aarch64
+    # GitHub 的 arm64 标准 runner（公开仓库免费）。用 22.04 是为了和 x86_64 那个
+    # job 的编译器版本一致，少一个「24.04 的 gcc 报新警告」的变量。
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.IQDX_CHINESE == '汉化版' && 'Shangshanruo666/sm64coopdx-Chinese' || 'coop-deluxe/sm64coopdx' }}
+          ref: ${{ env.IQDX_CHINESE == '汉化版' && 'Substitution-Version' || 'main' }}
+          path: sm64coopdx
+
+      - name: Checkout sm64iquedx
+        uses: actions/checkout@v4
+        with:
+          path: sm64iquedx
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git curl make python3 patch zip \
+            libglew-dev libsdl2-dev libz-dev libcurl4-openssl-dev
+
+      - name: 解析编译选项
+        run: |
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
+          fi
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+          echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+
+      - name: 安装 djui_modern
+        if: env.IQDX_DJUI == 'true'
+        run: |
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule
+
+      - name: 安装 sm64iquedx
+        if: env.IQDX_APPLY_FE == 'true'
+        run: |
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+            ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
+
+      - name: 编译
+        working-directory: sm64coopdx
+        run: make -j"$(nproc)"
+
+      - name: 打包
+        working-directory: sm64coopdx
+        run: sh src/pc/sm64iquedx/tools/package.sh -f all
+
+      # aarch64 上上游把主程序叫 sm64coopdx.arm，package.sh 会改名；.deb 的
+      # Architecture 字段只能是 arm64，写错了装不上，所以这里真断言一次。
+      - name: 校验 .deb 架构
+        working-directory: sm64coopdx
+        run: |
+          deb=$(ls -1 ./*.deb | head -n 1)
+          [ -n "$deb" ] || { echo "::error::没有产出 .deb"; exit 1; }
+          arch=$(dpkg-deb -f "$deb" Architecture)
+          echo "$deb → Architecture=$arch"
+          [ "$arch" = "arm64" ] || { echo "::error::期望 arm64，实际 $arch"; exit 1; }
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-aarch64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            sm64coopdx/*.deb
+            sm64coopdx/*.zip
+
   # ── Windows x86_64 ──────────────────────────────────────────────────────────
   build-windows:
+    name: Windows x86_64
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: msys2 {0}
@@ -130,37 +276,81 @@ jobs:
             mingw-w64-x86_64-glew
             mingw-w64-x86_64-SDL2
 
-      - name: 校验编译选项
+      - name: 解析编译选项
         run: |
-          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$IQDX_FRONTEND" = 'true' ]; then
-            echo "::error::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上。请关闭「前端入口」，或把「上游仓库」改回汉化版"
-            exit 1
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
           fi
-          echo "上游：$IQDX_CHINESE ｜ 前端入口：$IQDX_FRONTEND ｜ djui_modern：$IQDX_DJUI"
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+          echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
-        working-directory: sm64coopdx
         run: |
-          curl -LSs "https://raw.githubusercontent.com/Shangshanruo666/djui_modern/${DJUI_MODERN_REF}/install.sh" \
-            | bash -s "${DJUI_MODERN_REF}"
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule
 
       - name: 安装 sm64iquedx
-        if: env.IQDX_FRONTEND == 'true'
-        working-directory: sm64coopdx
+        if: env.IQDX_APPLY_FE == 'true'
         run: |
-          mkdir -p src/pc/sm64iquedx
-          cp -r ../sm64iquedx/. src/pc/sm64iquedx/
-          rm -rf src/pc/sm64iquedx/.git
-          sh src/pc/sm64iquedx/install.sh --no-submodule ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+            ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
         working-directory: sm64coopdx
         run: make -j"$(nproc)"
 
-  # ── macOS arm64 ─────────────────────────────────────────────────────────────
+      # 这个 job 的默认 shell 是 msys2，choco 得单独用 pwsh 跑
+      - name: 安装 Inno Setup（打安装向导用）
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          # Inno Setup 6 的默认安装位置；choco 静默安装不会改它
+          echo "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
+
+      - name: 打包（安装向导 + 便携 zip）
+        working-directory: sm64coopdx
+        run: sh src/pc/sm64iquedx/tools/package.sh -f all
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-windows-x86_64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            sm64coopdx/*.exe
+            sm64coopdx/*.zip
+
+  # ── macOS ───────────────────────────────────────────────────────────────────
   build-macos:
-    runs-on: macos-latest
+    # 一个矩阵同时出 Apple Silicon 与 Intel：
+    #   macos-latest   → arm64（M1，brew 前缀 /opt/homebrew）
+    #   macos-15-intel → x86_64（brew 前缀 /usr/local）
+    # macos-13 已于 2025-12-04 下线；macos-15-intel 是 GitHub 最后一个 Intel 镜像。
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -174,41 +364,91 @@ jobs:
           path: sm64iquedx
 
       - name: 安装依赖
-        run: brew install make pkg-config sdl2 glew coreutils curl
-
-      - name: 校验编译选项
         run: |
-          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$IQDX_FRONTEND" = 'true' ]; then
-            echo "::error::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上。请关闭「前端入口」，或把「上游仓库」改回汉化版"
-            exit 1
+          # coreutils 是硬需求：上游 Makefile 里 `ifeq ($(HOST_OS),Darwin) CP := gcp`
+          # （注释原文 "thank you apple very cool"），没有 gcp 直接报
+          # `gmake: gcp: No such file or directory`。
+          brew install make pkg-config sdl2 glew coreutils
+
+      - name: 解析编译选项
+        run: |
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
           fi
-          echo "上游：$IQDX_CHINESE ｜ 前端入口：$IQDX_FRONTEND ｜ djui_modern：$IQDX_DJUI"
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+          echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
-        working-directory: sm64coopdx
         run: |
-          curl -LSs "https://raw.githubusercontent.com/Shangshanruo666/djui_modern/${DJUI_MODERN_REF}/install.sh" \
-            | bash -s "${DJUI_MODERN_REF}"
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule
 
       - name: 安装 sm64iquedx
-        if: env.IQDX_FRONTEND == 'true'
-        working-directory: sm64coopdx
+        if: env.IQDX_APPLY_FE == 'true'
         run: |
-          mkdir -p src/pc/sm64iquedx
-          cp -r ../sm64iquedx/. src/pc/sm64iquedx/
-          rm -rf src/pc/sm64iquedx/.git
-          sh src/pc/sm64iquedx/install.sh --no-submodule ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+            ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
         working-directory: sm64coopdx
+        env:
+          # Intel runner 的 brew 前缀是 /usr/local，两个都放上，别写死 /opt/homebrew
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
+        run: gmake OSX_BUILD=1 -j"$(sysctl -n hw.ncpu)"
+
+      # 链回 brew 的库意味着换台机器就跑不起来，这是产物级断言，留着
+      - name: 检查 .app 自包含（不能链回 brew）
+        working-directory: sm64coopdx
         run: |
-          export PKG_CONFIG_PATH="$(brew --prefix)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          gmake OSX_BUILD=1 -j"$(sysctl -n hw.ncpu)"
+          app=build/us_pc/sm64coopdx.app/Contents/MacOS
+          ls -l "$app"
+          brew_prefix=$(brew --prefix)
+          bad=$(otool -L "$app/sm64coopdx" | grep -E "$brew_prefix/(lib|opt)" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::可执行文件还链着 brew 里的库（换台机器跑不起来）："
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          for lib in libSDL2.dylib libGLEW.dylib; do
+            [ -s "$app/$lib" ] || { echo "::error::.app 缺 $lib"; exit 1; }
+          done
+          file "$app/sm64coopdx"
+
+      - name: 打包（dmg + 便携 zip）
+        working-directory: sm64coopdx
+        run: |
+          sh src/pc/sm64iquedx/tools/package.sh -f mac
+          sh src/pc/sm64iquedx/tools/package.sh -f zip
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-macos-${{ matrix.arch }}-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            sm64coopdx/*.dmg
+            sm64coopdx/*.pkg
+            sm64coopdx/*.zip
 
   # ── Android ─────────────────────────────────────────────────────────────────
   build-android:
+    name: Android
     runs-on: ubuntu-22.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -233,31 +473,39 @@ jobs:
           sudo apt-get install -y build-essential git curl make python3 zip unzip patch \
             libglew-dev libsdl2-dev libz-dev libcurl4-openssl-dev
 
-      - name: 校验编译选项
+      - name: 解析编译选项
         run: |
-          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$IQDX_FRONTEND" = 'true' ]; then
-            echo "::error::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上。请关闭「前端入口」，或把「上游仓库」改回汉化版"
-            exit 1
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
           fi
-          echo "上游：$IQDX_CHINESE ｜ 前端入口：$IQDX_FRONTEND ｜ djui_modern：$IQDX_DJUI"
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+          echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
-        working-directory: sm64coopdx
         run: |
-          curl -LSs "https://raw.githubusercontent.com/Shangshanruo666/djui_modern/${DJUI_MODERN_REF}/install.sh" \
-            | bash -s "${DJUI_MODERN_REF}" --android
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule --android
 
       - name: 安装 sm64iquedx
-        if: env.IQDX_FRONTEND == 'true'
-        working-directory: sm64coopdx
+        if: env.IQDX_APPLY_FE == 'true'
         run: |
-          mkdir -p src/pc/sm64iquedx
-          cp -r ../sm64iquedx/. src/pc/sm64iquedx/
-          rm -rf src/pc/sm64iquedx/.git
-          sh src/pc/sm64iquedx/install.sh --android --no-submodule ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --android --no-submodule \
+            ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
-      - name: 编译
+      - name: 编译并打 APK
         working-directory: sm64coopdx
         run: |
           # make TOUCH_CONTROLS=1 生成 APK 需要的资源，Gradle 再打进去。
@@ -273,3 +521,15 @@ jobs:
           else
             gradle assembleRelease
           fi
+
+      - name: 收集 APK
+        working-directory: sm64coopdx
+        run: sh src/pc/sm64iquedx/tools/package.sh -f no --apk
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-android-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
+          if-no-files-found: error
+          retention-days: 14
+          path: sm64coopdx/dist/*.apk
