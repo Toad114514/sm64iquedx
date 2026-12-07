@@ -1,4 +1,4 @@
-[English](LAYOUT.en.md) | **简体中文**
+[简体中文](LAYOUT.md) | **English**
 
 # Repository layout
 
@@ -34,8 +34,45 @@ store complete modified upstream files.
 | `sm64iquedx_intro_data.c` | title-screen display lists |
 | `data/` | encoding tables, texture constraints, fixed labels and the dialog index |
 | `lang/` | UI text, one ini per language |
+| `patches/` | upstream hook patches plus `markers.txt`; see `patches/README.en.md` |
+| `install.sh` | installer: submodule mount, tiered patch application, idempotence, revert, `--dry-run` / `--strict` |
 | `tools/` | `make_patches.py` (patch generation, with a real `git apply` self-check), `preflight.sh` (preflights the patch set against the pins in `upstream.txt`), `make_lang_c.py` (language table), `check_patch_integrity.py` (static patch checks), `package.sh` (packaging entry point) |
 | `platform/` | per-platform packaging scripts, invoked by `tools/package.sh` |
+
+## Fonts versus the ROM
+
+The two font switches decide *which atlas is used to draw a glyph*, not *where
+the text comes from*. That distinction decides what happens without an iQue ROM,
+so get it straight before touching the code:
+
+| Switch | Glyph source | Needs ROM |
+| --- | --- | --- |
+| Chinese font (iQue) | glyphs inside the ROM | yes |
+| Chinese font (DJUI) | the Unifont atlas bundled by upstream (Chinese upstream only) | no |
+| Chinese text (iQue) | — | **yes** |
+| Chinese textures (iQue) | textures inside the ROM | yes |
+| Coloured Chinese title (iQue) | assets inside the ROM | yes |
+
+Three implementation facts:
+
+1. In `sm64iquedx_feature_available()`, `FEATURE_TEXT` requires
+   `sm64iquedx_load_rom() && sm64iquedx_font_wanted()` — the text itself comes
+   from the ROM's dialog tables, so the "text" switch cannot bypass the ROM; with
+   no ROM the settings panel shows it as unavailable and the start-up validation
+   clears it. In `sm64iquedx_apply_features()`, `TextActive` additionally
+   requires a font to be active. "Turn on the DJUI font and read the story in
+   Chinese" is therefore wrong: you only get a font that can draw Chinese
+   characters.
+2. Only the Chinese upstream ships the Unifont atlas. `sm64iquedx_unifont.h`
+   probes for `pc/djui/cn_glyphs.h` with `__has_include`; on the vanilla upstream
+   it resolves to unavailable, the switch is greyed out in the settings panel and
+   the start-up validation in `sm64iquedx_config.c` clears it.
+3. The two atlases use different code ranges (Unifont starts at
+   `SM64IQUEDX_UNIFONT_CODE_BASE`) and a single `gSm64IqueDxDjuiFontActive`
+   branch in `sm64iquedx_unicode_to_code()` decides the glyph source for
+   everything; the two font switches are mutually exclusive in
+   `sm64iquedx_features_commit()`. So a sentence can never mix both fonts — the
+   cost is that the choice is per string, with no per-character fallback.
 
 ## Patches
 

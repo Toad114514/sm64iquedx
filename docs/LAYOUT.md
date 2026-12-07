@@ -35,8 +35,39 @@ src/pc/sm64iquedx/
 | `sm64iquedx_intro_data.c` | 标题画面显示列表 |
 | `data/` | 编码映射、字库约束、固定标签与对话索引 |
 | `lang/` | 界面文本，每个语言一个 ini |
+| `patches/` | 上游 hook 补丁与 `markers.txt`，详见 `patches/README.md` |
+| `install.sh` | 安装器：子模块挂载、补丁分级应用、幂等判定、回滚、`--dry-run/--strict` |
 | `tools/` | `make_patches.py`（补丁生成，含真 `git apply` 自检）、`preflight.sh`（按 `upstream.txt` 的 pin 预检补丁）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁静态检查）、`package.sh`（打包入口） |
 | `platform/` | 各平台打包脚本，由 `tools/package.sh` 调用 |
+
+## 字体与 ROM 的边界
+
+两套字库解决的是"用哪张图集画字"，不是"字从哪来"。这个区分决定了没有神游
+ROM 时会发生什么，改代码前必须先拎清：
+
+| 开关 | 字形来源 | 需要 ROM |
+| --- | --- | --- |
+| 中文字库（神游） | ROM 里的字模 | 是 |
+| 中文字库（DJUI） | 上游打包的 Unifont 图集（汉化版才有） | 否 |
+| 中文文本（神游） | —— | **是** |
+| 中文纹理（神游） | ROM 里的贴图 | 是 |
+| 彩色中文标题（神游） | ROM 里的资源 | 是 |
+
+三处实现事实：
+
+1. `sm64iquedx_feature_available()` 里 `FEATURE_TEXT` 的条件是
+   `sm64iquedx_load_rom() && sm64iquedx_font_wanted()` —— 文本内容本身来自 ROM
+   的对话表，「文本」这个开关绕不开 ROM；没有 ROM 时设置面板把它显示为不可用，
+   启动校验也会清掉它。`sm64iquedx_apply_features()` 里 `TextActive` 还要求
+   当前有一套字库在生效。所以"开 DJUI 字库就能看中文剧情"是错的：那只是有了
+   一套能画汉字的字体。
+2. Unifont 图集只有汉化版上游带。`sm64iquedx_unifont.h` 用 `__has_include`
+   探测 `pc/djui/cn_glyphs.h`，原版上游判为不可用，设置面板里该开关置灰，
+   `sm64iquedx_config.c` 的启动校验也会把它关掉。
+3. 两套字库的码段不同（Unifont 从 `SM64IQUEDX_UNIFONT_CODE_BASE` 起），
+   `sm64iquedx_unicode_to_code()` 里**一处** `gSm64IqueDxDjuiFontActive` 分支
+   决定全部字形来源，`sm64iquedx_features_commit()` 里两个字库开关互斥 ——
+   因此不会出现"一句话里混两种字体"，代价是**整句互斥、不按字回退**。
 
 ## 上游补丁
 

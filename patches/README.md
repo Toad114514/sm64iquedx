@@ -1,3 +1,5 @@
+[English](README.en.md) | **简体中文**
+
 # 上游补丁
 
 本目录是本模块对上游原版文件的 hook 补丁。模块实现不在这里，全部在仓库根目录，
@@ -42,7 +44,7 @@ NN-原版文件名.android.djui_modern.patch    Android 基线（已装 djui_mod
 | `desktop` | 只用于桌面；同一文件另有 `.android.patch` 变体 |
 | `android` | 只用于 Android；只有 Android 才有的目标（如 `Android.mk`）也归此类 |
 
-第 5 个字段是模式：`normal` 常规，`djui` 只用于装过 djui_modern 的目标树。
+第 5 个字段是模式：`normal` 常规，`djui_modern` 只用于装过 djui_modern 的目标树。
 
 生成器按需产出：两个分支的原版文件内容一致时只出通用补丁并标 `any`；不一致
 时通用版标 `desktop`，另出 `.android.patch` 标 `android`。
@@ -86,14 +88,23 @@ bool sm64iquedx_is_cn_string(const u8 *str) {
 
 ## markers.txt
 
-每行一条记录：
+每行一条记录，五个字段：
 
 ```text
-<补丁文件>|<目标文件>|<已应用标记>|<适用平台>
+<补丁文件>|<目标文件>|<已应用标记>|<适用平台>|<模式>
+01-Makefile.patch|Makefile|# iQue (Chinese) text pack module|desktop|normal
 ```
 
-已应用标记由生成器从补丁新增行里自动挑选：取一条原版中不存在、长度不小于 6
-的行。标记只由本补丁引入，因此不会与上游原有内容冲突。
+| 字段 | 取值 |
+| --- | --- |
+| 1 补丁文件 | 本目录下的文件名 |
+| 2 目标文件 | 相对源码树根的路径，如 `src/pc/pc_main.c` |
+| 3 已应用标记 | 该补丁引入、原版里不存在的一行文本 |
+| 4 适用平台 | `any` / `desktop` / `android` |
+| 5 模式 | `normal` / `djui_modern` |
+
+已应用标记由生成器从补丁新增行里自动挑选：取一条原版中不存在、长度不小于 6、
+且不含 `|` 的行。标记只由本补丁引入，因此不会与上游原有内容冲突。
 
 安装器在应用前用它判断补丁是否已经打过，应用后再复核一次——复核不通过就立刻
 反向回滚，不留半坏的源码树。
@@ -107,8 +118,25 @@ bool sm64iquedx_is_cn_string(const u8 *str) {
 **移植**到 Android 基线上再 diff，因此两个平台的改动内容必然一致，只有上下文
 不同。
 
-每个补丁生成后都要自检：把它重新落到原版上，结果必须逐字节等于结果树，否则
-生成中止。
+每个补丁生成后都要自检两遍：先用自己的 hunk 移植器复算（失败时能指出第几个
+hunk 丢了），再用真正的 `git apply` 在临时目录里落地并逐字节比对。第二道不能
+省——移植器为了跨分支移植允许锚点定位、允许丢弃尾部上下文，补丁的上下文与
+真实上游不符时它照样成功，装机才炸（`Android.mk` 就出过这种）。
 
-完整流程见 [docs/LAYOUT.md](../docs/LAYOUT.md)。生成后运行
-`python3 tools/check_patch_integrity.py` 校验 hunk 计数与 markers 一致性。
+完整流程见 [docs/LAYOUT.md](../docs/LAYOUT.md)。
+
+## 校验
+
+生成后先跑静态检查，确认 hunk 行列数声明与 `markers.txt` 一致：
+
+```sh
+python3 tools/check_patch_integrity.py
+```
+
+它不读上游，查不出“上下文在上游里根本不存在”。那件事交给预检——按
+`upstream.txt` 钉的 commit 取干净上游树，逐补丁 `git apply --check`（不带
+fuzz），并断言检查到的补丁条数与 `markers.txt` 吻合：
+
+```sh
+sh tools/preflight.sh
+```

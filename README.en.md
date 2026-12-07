@@ -1,157 +1,136 @@
-[简体中文](README.md) | **English**
+**English** | [简体中文](README.md)
 
-# sm64-iquedx
+<div align="center">
 
-An iQue Chinese localization module for Super Mario 64 Co-op Deluxe.
+# sm64-iQueDeluxe
 
-The project follows the module layout used by `djui_modern`: all new code lives
-at the repository root, is mounted at `src/pc/sm64iquedx/` in the target source
-tree, and touches upstream files only through small hook patches.
+**iQue Super Mario 64 localisation assets, brought into Super Mario 64 Co-op Deluxe**
 
-## Features
+<img src="./screenshot/title.png" width="800"/> <br>
 
-- Opens a settings panel from Settings -> Misc -> "sm64iquedx Settings", with
-  the setting list on the left and its description on the right.
-- Five switches -- Chinese font (iQue), Chinese font (DJUI), Chinese text,
-  Chinese textures, and colourful titles. The iQue entries read the iQue ROM;
-  the DJUI font draws from the Unifont atlas of the Chinese sm64coopdx
-  localisation (6791 glyphs); it needs no ROM.
-- The two Chinese fonts are exclusive: enabling one clears the other. Chinese
-  text works with either of them.
-- The switches live in `sm64iquedx.cfg` next to the executable (on Android,
-  beside `dynos/` and `mods/`), and hand edits to that file work as well. At
-  startup the iQue entries are turned off when the ROM is missing, and turned
-  all-on when text is enabled while both fonts are off.
-- Supports desktop and Android builds and can be installed alongside
-  `djui_modern`.
-- The upstream tree still builds on its own without the module: every call
-  site in the original files carries a `weak` empty definition.
-- UI text is compiled into the module, one ini per language under `lang/`,
-  covering the same 12 languages as `djui_modern`; a missing key falls back to
-  English at runtime.
+<img alt="sm64coopdx" src="https://img.shields.io/badge/sm64coopdx-v1.5.1-1f6febe">
+<img alt="ique" src="https://img.shields.io/badge/iQue_Rom-Support-yellow">
+<img alt="Desktop" src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-0078d4">
+<img alt="Static Badge" src="https://img.shields.io/badge/Support-Android-blue">
+<img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/toad114514/sm64iquedx">
+<img alt="GitHub forks" src="https://img.shields.io/github/forks/toad114514/sm64iquedx">
 
-## ROM
+</div>
 
-The supported ROM is:
+## About
+
+A patch that lets Super Mario 64 Co-op Deluxe use the Chinese localisation assets
+of the iQue version of Super Mario 64. The aim is to bring that localisation over
+one-to-one, so the story finally reads in Chinese.
+
+**Note: this is not a full reproduction of the iQue release.** Everything that is
+not part of the localisation — behaviour, textures, models, level geometry — is
+identical to the US version of SM64.
+
+## Usage
+
+You need a legitimate iQue Super Mario 64 ROM. This repository contains no ROM and
+no assets.
 
 ```text
 Super Mario 64 (Ch) (iQue) [!]
 MD5  29047fba820695bd14c5bd7aa1aa4400
 ```
 
-Place it in the game directory, one of its immediate subdirectories, or the user
-directory under any name; once recognised, the module copies it to
-`baserom.cn.z64` in the user directory. The repository contains no ROM or iQue
-assets.
+Place the ROM in the root directory of the sm64coopdx build that has this module
+installed, in one of its immediate subdirectories, or in the user directory, under
+any filename. When it is picked up, an "sm64iquedx Settings" entry appears under
+Settings → Misc, with the iQue set already on (the two fonts are either/or; the
+DJUI font starts off).
 
-## Install
+## Features
 
-```sh
-sh install.sh --root /path/to/sm64coopdx
-sh install.sh --android --root /path/to/sm64coopdx
-sh install.sh --root /path/to/sm64coopdx --no-submodule --dry-run
-sh install.sh --root /path/to/sm64coopdx --revert
+- Simple djui front-end switches: all five parts can be toggled in game (the two fonts are mutually exclusive, the rest are independent)
+- A close one-to-one reproduction of the iQue release: dialogue, subtitles, menus, textures, title screen
+- A self-contained font system, with Chinese support at the code level
+- A second DJUI Chinese font that reuses the Unifont atlas shipped with the Chinese
+  upstream (6791 glyphs, more than the iQue font), at the normal UI font size, with no ROM needed
+- Title-screen localisation; enabling [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) makes coopdx show the title screen
+- Coexists with [djui_modern](https://github.com/Shangshanruo666/djui_modern) (**Chinese upstream only**; djui_modern does not support vanilla coopdx yet)
+- Hot switching: no restart when changing iQue assets
+- Desktop and Android
+- Generates installable packages for a few systems
+
+**A font only decides how characters are drawn.** The Chinese text itself comes
+from the dialogue tables in the iQue ROM, so reading the story in Chinese still
+needs that ROM. Turning on the DJUI font alone gives you a font that can draw
+Chinese characters, not localised content.
+
+## Building
+
+You need an upstream source tree, a C compiler, and `git` plus `patch`.
+
+```bash
+# Desktop (Chinese upstream; use coop-deluxe/sm64coopdx for the vanilla one)
+git clone https://github.com/Shangshanruo666/sm64coopdx-Chinese --depth 1
+cd sm64coopdx-Chinese
+git clone https://github.com/toad114514/sm64iquedx --depth 1 src/pc/sm64iquedx
+
+sh src/pc/sm64iquedx/install.sh --root . --no-submodule   # apply patches
+make -j"$(nproc)"                                         # build
 ```
 
-When the target tree already has djui_modern installed, add `--djui_modern`.
-Both modules change the `SRC_DIRS` line of `Makefile` / `Android.mk`, so the
-generic patches no longer match once djui_modern has been applied; the
-dedicated djui_modern patches are used instead.
+Android uses its own patch set:
 
-```sh
-sh install.sh --root /path/to/sm64coopdx --djui_modern
+```bash
+sh src/pc/sm64iquedx/install.sh --root . --no-submodule --android
 ```
 
-The target must be an sm64coopdx source tree containing at least `Makefile`,
-`src/pc/djui/`, `src/pc/djui/djui.c` and `src/pc/pc_main.c`.
+If the tree already has [djui_modern](https://github.com/Shangshanruo666/djui_modern),
+add `--djui_modern` — and the Chinese upstream is then **required**. There are also
+`--dry-run` (check only), `--revert` (roll back) and `--url` (different module
+remote); see `sh src/pc/sm64iquedx/install.sh --help` for the full list.
 
-By default the module is mounted as a git submodule at `src/pc/sm64iquedx/`, and
-the patches are read from the module directory. Existing module directories are
-reused.
+To produce installers (`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` /
+portable zip), run this after building:
 
-`--no-submodule` does not touch git, so the module directory has to exist
-already: copy this whole repository to `src/pc/sm64iquedx/` in the target tree
-and run the installer from there:
-
-```sh
-sh src/pc/sm64iquedx/install.sh --no-submodule
+```bash
+sh src/pc/sm64iquedx/tools/package.sh -f all    # every format this machine can build
+sh src/pc/sm64iquedx/tools/package.sh -f deb    # only .deb
 ```
 
-The script can also be piped to bash, with the module branch as positional
-argument:
+Output lands in `dist/` at the root of the source tree. A missing packaging tool
+only produces a warning, it does not abort.
 
-```sh
-curl -LSs https://raw.githubusercontent.com/Shangshanruo666/sm64iquedx/main/install.sh   | bash -s main --root /path/to/sm64coopdx
-```
+You can also fork the repo and let GitHub Actions build everything
+(`.github/workflows/build-total.yml` covers all five targets), or ask in the
+Chinese localisation group https://qm.qq.com/q/twjhRVjgWs for a build.
 
-## Packaging
+## Issues
 
-Once the game is built (`build/us_pc/` holds the artefacts), `tools/package.sh`
-collects them into `dist/` using the upstream release file list and then calls
-`platform/<platform>/mk*.sh`:
+Use the GitHub issue form. Bug reports that do not will be ignored.
 
-```sh
-# everything this host can produce (Linux: deb/rpm/arch/zip,
-# Windows: setup.exe/zip, macOS: dmg/zip); missing tools only warn
-sh tools/package.sh -f all
+## License and credits
 
-# a single format
-sh tools/package.sh -f deb
-sh tools/package.sh -f zip
+Released under the MIT License.
+`platform/windows/ChineseSimplified.isl` comes from
+[kira-96/Inno-Setup-Chinese-Simplified-Translation](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation),
+also MIT.
+All assets, textures and text from the iQue release remain copyright Nintendo and
+iQue; they are not covered by this repository's licence and are included for
+research and personal use only.
 
-# Android: collect the Gradle output into dist/
-sh tools/package.sh -f no --apk
-```
+## Repository layout
 
-Options: `--root` (source tree), `--build` (defaults to `build/us_pc`, falls back
-to `build-*/us_pc`), `--dist`, `--version` (defaults to `version` in
-`upstream.txt`). Packages land in the **source tree root** next to `dist/`,
-never inside the module directory.
+This repo stores only the changes, never a full copy of upstream:
 
-## Layout
+- `src/` — the files that were changed, at exactly the same paths as upstream (single source of truth)
+- `patches/` — patches and applied-state markers, in three sets: desktop, Android, djui_modern
+- `install.sh` — mounts the module and applies patches (`--dry-run` checks only, `--revert` rolls back)
+- `tools/` — patch generation, language table generation, preflight (`preflight.sh`) and the packaging entry point (`package.sh`)
+- `platform/` — per-platform packaging scripts
+- `upstream.txt` — the patch baseline and release version
 
-Module source files are at the repository root. `data/` holds glyph encoding,
-texture constraints and fixed labels, `lang/` holds one ini per language.
-Upstream hooks are stored as `patches/NN-file.patch`; idempotence is tracked in
-`patches/markers.txt`. `platform/` holds the packaging scripts and
-`tools/package.sh` is their entry point; `tools/preflight.sh` checks the patch
-set against the upstreams pinned in `upstream.txt`; the rest of `tools/` builds
-the patches and the compiled language table.
+To stack the patches by hand without building, put the module at
+`src/pc/sm64iquedx` and run `sh install.sh --root <upstream> --no-submodule`;
+it is safe to run repeatedly.
 
-See [patches/README.md](patches/README.md) and
-[docs/LAYOUT.en.md](docs/LAYOUT.en.md) for details.
-
-## Patch preflight
-
-Patches break when upstream drifts: the moment a hunk's context no longer
-matches, installation fails — while the machine that generated the patches may
-notice nothing at all (some patches only apply to the Android target, so the
-desktop target never exercises them).
-
-```sh
-sh tools/preflight.sh                        # vanilla / Chinese / Android / Android-Chinese
-sh tools/preflight.sh --targets cn           # one target only
-sh tools/preflight.sh --tree ~/sm64coopdx    # check an existing tree instead
-```
-
-It shallow-fetches each upstream at the exact commit pinned in `upstream.txt`
-(deepening until that commit is reachable), copies this module in, runs
-`install.sh --dry-run --strict` (a `git apply --check` per patch), then asserts
-that the number of patches actually checked equals the number `markers.txt`
-declares for that platform — otherwise a wrong path or a silently skipped patch
-would also look green. No compilation, results in minutes.
-
-Why `--strict`: during a real install `install.sh` falls back to
-`patch --fuzz=2` (being installable beats being strict). But fuzz means the
-context no longer matches the original file and the patch is placed by guesswork
-against neighbouring lines. Before a release those "not broken yet" patches have
-to surface, so preflight forbids fuzz.
-
-`.github/workflows/preflight.yml` runs it weekly and whenever the patch set
-changes: a sentinel independent of the five-platform build, so upstream drift
-shows up as a red check long before release.
-
-## License
-
-The repository is licensed under MIT. Game and iQue assets remain the property
-of their respective rights holders.
+See [patches/README.en.md](patches/README.en.md) and
+[docs/LAYOUT.en.md](docs/LAYOUT.en.md) for details. Every document exists in both
+languages: this page ([简体中文](README.md)), [patches/README](patches/README.md),
+[docs/LAYOUT](docs/LAYOUT.md). The two versions must be changed together.
