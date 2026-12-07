@@ -6,7 +6,7 @@ diff --git a/text/define_courses.inc.c b/text/define_courses.inc.c
 +//
 +// The Chinese (iQue) names used to be compiled in here, one array per slot
 +// (text/cn_courses_cn.inc.c). They are read out of the player's own 神游 dump
-+// at startup now -- see src/pc/sm64iquedx/sm64iquedx_rom.c -- so this file defines only
++// at startup now -- see src/pc/sm64iquedx/src/sm64iquedx_rom.c -- so this file defines only
 +// the vanilla ROM-backed buffers and the three pointer tables built from them:
 +//
 +//   seg2_course_name_table   live table; sm64iquedx_apply_text_tables() overlays the

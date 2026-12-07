@@ -24,7 +24,7 @@
 16-file_select.c.patch|src/menu/file_select.c|// iQue (Chinese) text pack hooks.|any|normal
 17-ingame_text.h.patch|src/menu/ingame_text.h|// types.h 先于 segment2.h：后者的 Texture 声明依赖前者。|any|normal
 18-star_select.c.patch|src/menu/star_select.c|// iQue (Chinese) text pack hooks.|any|normal
-19-intro_geo.h.patch|src/menu/intro_geo.h|// Baked iQue title-intro geometry (src/pc/sm64iquedx/sm64iquedx_intro_data.c). The wordmark and|any|normal
+19-intro_geo.h.patch|src/menu/intro_geo.h|// Baked iQue title-intro geometry (src/pc/sm64iquedx/src/sm64iquedx_intro_data.c). The wordmark and|any|normal
 20-intro_geo.c.patch|src/menu/intro_geo.c|// iQue replaced the wordmark mesh outright: the CN vertex block ends at|any|normal
 21-djui_hud_utils.c.patch|src/pc/djui/djui_hud_utils.c|// iQue (Chinese) text pack hooks.|any|normal
 21-djui_hud_utils.c.djui_modern.patch|src/pc/djui/djui_hud_utils.c|// iQue (Chinese) text pack hooks.|any|djui_modern

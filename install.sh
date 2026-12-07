@@ -197,6 +197,10 @@ say ""
 say "-- 步骤 2/3: 应用原版文件补丁 --"
 
 [ -d "$MODULE_DIR" ] || die "模块目录不存在: $MODULE_DIR"
+# 模块的 C 源码在它自己的 src/ 子目录里，而 Makefile 补丁把这个目录加进
+# SRC_DIRS。目录对不上时补丁仍能打进去，只是模块符号全部未定义、链接阶段
+# 才炸，所以这里提前拦一下。
+[ -d "$MODULE_DIR/src" ] || die "模块里找不到 src/ 源码目录: $MODULE_DIR/src（仓库结构不对？）"
 PATCH_DIR="$MODULE_DIR/patches"
 [ -d "$PATCH_DIR" ] || die "找不到补丁目录: $PATCH_DIR"
 

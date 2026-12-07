@@ -50,7 +50,7 @@ DJUI font starts off).
 - A self-contained font system, with Chinese support at the code level
 - A second DJUI Chinese font that reuses the Unifont atlas shipped with the Chinese
   upstream (6791 glyphs, more than the iQue font), at the normal UI font size, with no ROM needed
-- Title-screen localisation; enabling [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) makes coopdx show the title screen
+- Title-screen localisation: coopdx skips the title screen by default, so [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) is needed to see it; once that mod is on, a garbled Press Start screen is a CoopDX bug, not this module
 - Coexists with [djui_modern](https://github.com/Shangshanruo666/djui_modern) (**Chinese upstream only**; djui_modern does not support vanilla coopdx yet)
 - Hot switching: no restart when changing iQue assets
 - Desktop and Android
@@ -119,7 +119,7 @@ research and personal use only.
 
 This repo stores only the changes, never a full copy of upstream:
 
-- `src/` — the files that were changed, at exactly the same paths as upstream (single source of truth)
+- `src/` — the module's own C/C++ sources; installed at `src/pc/sm64iquedx/src/` upstream
 - `patches/` — patches and applied-state markers, in three sets: desktop, Android, djui_modern
 - `install.sh` — mounts the module and applies patches (`--dry-run` checks only, `--revert` rolls back)
 - `tools/` — patch generation, language table generation, preflight (`preflight.sh`) and the packaging entry point (`package.sh`)

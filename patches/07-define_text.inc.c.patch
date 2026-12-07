@@ -8,7 +8,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
 +// Simplified-Chinese (iQue) text pack.
 +//
 +// The dialog strings are NOT compiled in any more: they are read out of the
-+// player's own 神游 rom at startup (src/pc/sm64iquedx/sm64iquedx_rom.c). What
++// player's own 神游 rom at startup (src/pc/sm64iquedx/src/sm64iquedx_rom.c). What
 +// pc/sm64iquedx/data/dialogs.inc.c defines now is a pair of macros per dialog --
 +// sm64iquedx_dialog_<id> and sm64iquedx_dialog_lines_<id> -- that both forward to the loader.
 +// Keeping the same names means sm64iquedx_apply_text_tables() and every consumer below
@@ -36,7 +36,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
  #undef DEFINE_DIALOG
 +
 +// The iQue dialog strings are no longer compiled in: they are read from the
-+// player's cartridge and converted to UTF-8 by src/pc/sm64iquedx/sm64iquedx_rom.c.
++// player's cartridge and converted to UTF-8 by src/pc/sm64iquedx/src/sm64iquedx_rom.c.
 +
 +#undef DEFINE_DIALOG
 +
@@ -133,7 +133,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
  #undef EXTRA_TEXT
  
 +// The CN act names are no longer compiled in: they are read out of the player's
-+// rom at startup (src/pc/sm64iquedx/sm64iquedx_rom.c) and overlaid by
++// rom at startup (src/pc/sm64iquedx/src/sm64iquedx_rom.c) and overlaid by
 +// sm64iquedx_apply_text_tables(). Both modes therefore build this table the same way --
 +// from the ROM-backed vanilla buffers -- which is also what a missing rom shows.
  #define COURSE_ACTS(id, name, a,b,c,d,e,f) \
@@ -216,7 +216,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
 +        extern u8 *seg2_act_name_table[];
 +        extern const u8 *const sm64iquedx_course_name_vanilla[];
 +        extern const u8 *const sm64iquedx_act_name_vanilla[];
-+        // Read out of the player's rom by src/pc/sm64iquedx/sm64iquedx_rom.c. Declared
++        // Read out of the player's rom by src/pc/sm64iquedx/src/sm64iquedx_rom.c. Declared
 +        // rather than included for the same reason as the dialog accessors
 +        // above: this file is textconv'd and pulled into segment2.c, where
 +        // dragging in pc/sm64iquedx/sm64iquedx_rom.h breaks the include order.

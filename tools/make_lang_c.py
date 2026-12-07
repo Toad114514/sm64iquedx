@@ -2,7 +2,7 @@
 """从 lang/*.ini 生成编译进模块的语言表。
 
 用法:
-    python tools/make_lang_c.py lang sm64iquedx_lang_data.h
+    python tools/make_lang_c.py lang src/sm64iquedx_lang_data.h
 
 每个 ini 一个语言，段名固定为 [SM64IQUEDX]，键值写 `KEY = "值"`。
 没有该段的文件会被跳过。缺键的语言在运行期回退到 English。

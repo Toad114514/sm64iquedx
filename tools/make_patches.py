@@ -23,8 +23,9 @@ Android 分支的原版文件与桌面版有局部结构差异，逐个 hunk 套
 作用域之外，同时仍返回成功。
 
 `Android.mk` 只存在于 Android 分支，其 `SRC_DIRS` 由 ndk-build 读取，
-必须与根目录 `Makefile` 同步加入 `src/pc/sm64iquedx`，否则模块源码不参与
-编译，模块的符号在链接期未定义。
+必须与根目录 `Makefile` 同步加入 `src/pc/sm64iquedx/src`（模块仓库的
+`src/` 子目录；上游的 `SRC_DIRS` 只做单层 wildcard，指向上一级收不到源文件），
+否则模块源码不参与编译，模块的符号在链接期未定义。
 
 注意：
   · 只处理 TARGET_FILES 中登记的文件。

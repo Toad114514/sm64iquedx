@@ -3,9 +3,9 @@
 # Upstream patches
 
 This directory holds the hook patches that this module applies to vanilla
-upstream files. The module implementation is not here — it lives at the
-repository root and is mounted (or copied) into the target source tree as
-`src/pc/sm64iquedx/`.
+upstream files. The module implementation is not here — the sources live in the
+repository's `src/` and the whole repository is mounted (or copied) into the
+target source tree as `src/pc/sm64iquedx/`.
 
 ## Naming
 

@@ -4,13 +4,17 @@
 
 ## 模块源码
 
-仓库根目录是本模块的源码目录，安装到目标源码树后的位置为：
+本模块的 C/C++ 源码都在仓库的 `src/` 里（表格里的文件名相对 `src/`），
+安装到目标源码树后的位置为：
 
 ```text
-src/pc/sm64iquedx/
+src/pc/sm64iquedx/src/
 ```
 
 模块源码可以单独编辑和生成补丁，仓库里不保存修改后的完整上游文件。
+上游 `Makefile` / `Android.mk` 的 `SRC_DIRS` 只做单层 wildcard，所以加的是
+`src/pc/sm64iquedx/src` 而不是它的上一级 —— 写成上一级会一个源文件都收不到，
+补丁照打、链接期模块符号全未定义。
 
 目录职责：
 
@@ -28,12 +32,12 @@ src/pc/sm64iquedx/
 | `sm64iquedx_unicode.c` | UTF-8 与引擎文本转换 |
 | `sm64iquedx_textures.c` | 贴图与能量表几何覆盖 |
 | `sm64iquedx_text.c` | 课程名装饰剥离 |
-| `sm64iquedx_djui.c` | "其他"面板里的设置入口按钮 |
+| `sm64iquedx_djui.c` | "杂项"面板里的设置入口按钮 |
 | `sm64iquedx_settings.c` | 双栏设置界面（左列开关、右侧说明） |
 | `sm64iquedx_lang.c` | 模块语言表查询 |
 | `sm64iquedx_lang_data.h` | 语言表，由 `tools/make_lang_c.py` 从 `lang/*.ini` 生成 |
 | `sm64iquedx_intro_data.c` | 标题画面显示列表 |
-| `data/` | 编码映射、字库约束、固定标签与对话索引 |
+| `data/` | 编码映射、字库约束、固定标签与对话索引（编译期头文件，随源码一起） |
 | `lang/` | 界面文本，每个语言一个 ini |
 | `patches/` | 上游 hook 补丁与 `markers.txt`，详见 `patches/README.md` |
 | `install.sh` | 安装器：子模块挂载、补丁分级应用、幂等判定、回滚、`--dry-run/--strict` |
@@ -146,7 +150,7 @@ GitHub 默认不允许按 sha 浅取，脚本会退化为浅取默认分支再 `
 改完 `lang/*.ini` 后重新生成表头，结果会提交进仓库：
 
 ```sh
-python3 tools/make_lang_c.py lang sm64iquedx_lang_data.h
+python3 tools/make_lang_c.py lang src/sm64iquedx_lang_data.h
 ```
 
 段名固定为 `[SM64IQUEDX]`，没有该段的 ini 会被跳过；`English.ini` 必须存在，

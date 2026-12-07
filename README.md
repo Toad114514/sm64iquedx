@@ -42,7 +42,7 @@ MD5  29047fba820695bd14c5bd7aa1aa4400
 - 接近一比一复刻《神游马力欧64》的对话、字幕、菜单、贴图
 - 内置独立字体系统，代码层面完全支持中文
 - DJUI 中文字库支持，可复用汉化上游的 Unifont 图集（共 6791 字，可解决一些缺字问题）
-- 标题画面汉化支持，启用 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 可以让 Coopdx 显示标题画面
+- 标题画面汉化支持：coopdx 默认跳过标题画面，装 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 才会显示；装了这个 mod 之后 Press Start 屏花屏是 CoopDX 自身的 bug，与本模块无关
 - 可与 [djui\_modern](https://github.com/Shangshanruo666/djui_modern) 模块共存（**必须搭配汉化上游**，目前 djui_modern 还没有支持原版 Coopdx）
 - 支持汉化 Romhacks
 - 热切换，切换神游资源无需重启
@@ -104,7 +104,7 @@ sh src/pc/sm64iquedx/tools/package.sh -f deb    # 只要 .deb
 
 本仓库只存「改动」不存上游全量源码：
 
-- `src/` —— 被改过的文件，路径与上游逐级一致（唯一编辑源）
+- `src/` —— 模块自身的 C/C++ 源码，安装后落在上游的 `src/pc/sm64iquedx/src/`
 - `patches/` —— 补丁与已应用标记，按平台分成桌面 / Android / djui_modern 三套
 - `install.sh` —— 挂模块、打补丁（`--dry-run` 只检查，`--revert` 回滚）
 - `tools/` —— 补丁生成、语言表生成、预检（`preflight.sh`）与打包入口（`package.sh`）
