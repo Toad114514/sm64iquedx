@@ -9,7 +9,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
 +//
 +// The dialog strings are NOT compiled in any more: they are read out of the
 +// player's own 神游 rom at startup (src/pc/sm64iquedx/src/sm64iquedx_rom.c). What
-+// pc/sm64iquedx/data/dialogs.inc.c defines now is a pair of macros per dialog --
++// pc/sm64iquedx/src/data/dialogs.inc.c defines now is a pair of macros per dialog --
 +// sm64iquedx_dialog_<id> and sm64iquedx_dialog_lines_<id> -- that both forward to the loader.
 +// Keeping the same names means sm64iquedx_apply_text_tables() and every consumer below
 +// are unchanged.
@@ -25,7 +25,7 @@ diff --git a/text/define_text.inc.c b/text/define_text.inc.c
 +// cheaper than reworking the text pipeline.
 +extern const u8 *sm64iquedx_rom_dialog_str(u32 index);
 +extern u32 sm64iquedx_rom_dialog_lines(u32 index);
-+#include "pc/sm64iquedx/data/dialogs.inc.c"
++#include "pc/sm64iquedx/src/data/dialogs.inc.c"
 +
 +// Vanilla ROM-backed text buffers (filled by dialog_assets.inc.c below).
  #define DEFINE_DIALOG(id, _1, _2, _3, _4, _len) \
