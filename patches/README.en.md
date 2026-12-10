@@ -35,7 +35,7 @@ NN-file.android.djui_modern.patch    Android baseline (djui_modern installed)
 ```
 
 A variant's baseline is "upstream + djui_modern's changes" and its content is
-"that baseline plus this module". `install.sh --djui_modern` uses the variants
+"that baseline plus this module". `tools/patch.sh --djui_modern` uses the variants
 in place of the same-named normal patches; without the flag the normal patches
 are used.
 

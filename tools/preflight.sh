@@ -10,7 +10,8 @@
 #    1. 从 upstream.txt 读出每个目标的仓库与 commit；
 #    2. 按 commit 浅取一份干净上游树（不取历史、不取子模块）；
 #    3. 把本模块整个拷进 <树>/src/pc/sm64iquedx；
-#    4. 跑 install.sh --dry-run（内部逐补丁 `git apply --check`，必要时退 patch）；
+#    4. 跑 tools/patch.sh --dry-run --strict（内部逐补丁 `git apply --check`，
+#       必要时退 patch）；
 #    5. 断言"实际检查的补丁数"等于 markers.txt 里该平台应检的条数 ——
 #       否则路径写错/补丁被静默跳过也会绿。
 #
@@ -137,19 +138,21 @@ copy_module() {   # $1=源码树根
     rm -rf "$dst"
     mkdir -p "$dst"
     # 排除 .git 与本地构建/打包垃圾；其余全拷（模块本来就只有几百 KB）
+    # test/ 是 .gitignore 里的本地实测成品（整包游戏，一两百 MB），别拷进树里
     (
         cd "$here"
         find . \
             -path ./.git -prune -o \
             -path './build*' -prune -o \
             -path ./dist -prune -o \
+            -path ./test -prune -o \
             -type f -print
     ) | while IFS= read -r f; do
         rel=${f#./}
         mkdir -p "$dst/$(dirname -- "$rel")"
         cp "$here/$rel" "$dst/$rel"
     done
-    [ -f "$dst/install.sh" ] || die "模块拷贝不完整：$dst/install.sh 缺失"
+    [ -f "$dst/tools/patch.sh" ] || die "模块拷贝不完整：$dst/tools/patch.sh 缺失"
 }
 
 # ── 取上游树 ────────────────────────────────────────────────────────────────
@@ -241,10 +244,10 @@ run_one() {   # $1=目标名
 
     out_log="$logs/$name.install.log"
 
-    # 只认 git apply 的精确匹配。装机时 install.sh 会退到 `patch --fuzz=2` 兜底
+    # 只认 git apply 的精确匹配。装机时 patch.sh 会退到 `patch --fuzz=2` 兜底
     # （用户能装上比装不上强），但 fuzz 意味着上下文已经对不上原文、补丁是靠
     # 邻近行猜着插进去的 —— 发布前必须让这种"只是还没崩"的补丁现形。
-    if sh "$tree/src/pc/sm64iquedx/install.sh" --root "$tree" --no-submodule \
+    if sh "$tree/src/pc/sm64iquedx/tools/patch.sh" --root "$tree" \
             --dry-run --strict $extra >"$out_log" 2>&1; then
         got=$(sed -n 's/.*已改动: \([0-9][0-9]*\).*/\1/p' "$out_log" | tail -1)
         [ -n "$got" ] || got=0
@@ -259,7 +262,7 @@ run_one() {   # $1=目标名
 
     # 严格模式失败：再跑一次宽松模式，区分"彻底装不上"和"只能靠 fuzz 蒙上"
     lax_log="$logs/$name.install.lax.log"
-    if sh "$tree/src/pc/sm64iquedx/install.sh" --root "$tree" --no-submodule \
+    if sh "$tree/src/pc/sm64iquedx/tools/patch.sh" --root "$tree" \
             --dry-run $extra >"$lax_log" 2>&1; then
         err "$name：有补丁已经不是精确匹配了（靠 patch 的 fuzz 才装得上）"
         grep -F '应用失败' "$out_log" | sed 's/^/    /' || true

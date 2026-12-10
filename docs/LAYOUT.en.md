@@ -40,8 +40,8 @@ turns up undefined at link time.
 | `data/` | encoding tables, font constraints, fixed labels and the dialog index (compile-time headers, shipped with the sources) |
 | `lang/` | UI text, one ini per language |
 | `patches/` | upstream hook patches plus `markers.txt`; see `patches/README.en.md` |
-| `install.sh` | installer: submodule mount, tiered patch application, idempotence, revert, `--dry-run` / `--strict` |
-| `tools/` | `make_patches.py` (patch generation, with a real `git apply` self-check), `preflight.sh` (preflights the patch set against the pins in `upstream.txt`), `make_lang_c.py` (language table), `check_patch_integrity.py` (static patch checks), `package.sh` (packaging entry point) |
+| `install.sh` | one-shot installer: asks what you need, installs build dependencies, clones upstream, drops the module in, then calls `tools/patch.sh` and `tools/package.sh` |
+| `tools/` | `patch.sh` (tiered application, idempotence, revert), `make_patches.py` (patch generation, with a real `git apply` self-check), `preflight.sh` (preflights the patch set against the pins in `upstream.txt`), `make_lang_c.py` (language table), `check_patch_integrity.py` (static patch checks), `package.sh` (packaging entry point) |
 | `platform/` | per-platform packaging scripts, invoked by `tools/package.sh` |
 
 ## Fonts versus the ROM
@@ -101,7 +101,7 @@ The fifth field is the mode. `djui_modern` and this module both change the
 based on the line before either change, so once djui_modern is installed the
 context no longer matches. Every target djui_modern also touches therefore
 gets a `.djui_modern.patch` variant, whose baseline is "upstream plus djui_modern's
-change" and whose content is "that baseline plus this module". The installer
+change" and whose content is "that baseline plus this module". `tools/patch.sh`
 uses them in place of the generic patches when `--djui_modern` is given.
 
 Patches contain build wiring, lifecycle hooks, text rendering entry points,
@@ -159,7 +159,7 @@ sh tools/preflight.sh
 
 It shallow-fetches the four targets (vanilla, Chinese, Android vanilla, Android
 Chinese) at the pinned commits, copies this module into
-`src/pc/sm64iquedx`, runs `install.sh --dry-run --strict`, and then asserts that
+`src/pc/sm64iquedx`, runs `tools/patch.sh --dry-run --strict`, and then asserts that
 the number of patches actually checked equals what `markers.txt` declares for
 that platform (24 desktop, 25 Android). All of those assertions matter: with only
 the exit code, a wrong path that checks nothing at all would still look green;
@@ -188,20 +188,30 @@ The section name is fixed at `[SM64IQUEDX]`; ini files without it are skipped.
 Italian, Japanese, Polish, Portuguese, Russian and Spanish. Adding a language
 means dropping in one more ini and rerunning the generator.
 
-## Installer
+## Installing
 
-`install.sh` uses the same options and patch flow as `djui_modern`:
+Two scripts, with a hard boundary between them:
+
+| Script | Only responsible for |
+| --- | --- |
+| `install.sh` | ask what you need → check (and, after confirmation, install) build dependencies → clone upstream (default `./upstream`) → drop the module into `src/pc/sm64iquedx` → build / package when asked |
+| `tools/patch.sh` | apply `patches/` onto an existing source tree: tiered application, idempotence, post-check rollback |
+
+The split exists for preflight: `tools/preflight.sh` only wants to verify the
+patches on four targets, and if that logic lived in the installer it would have
+to run a whole install just to check a patch. Preflight now calls `patch.sh
+--dry-run --strict` directly.
+
+`tools/patch.sh` options:
 
 ```text
---android
---root DIR
---url URL
---no-submodule
---djui_modern
---dry-run
---strict
---revert
-[branch]
+--root DIR        source tree (probed upwards from the script by default)
+--module DIR      module directory (default <tree>/src/pc/sm64iquedx; may point at this repo)
+--android         use the Android patch set
+--djui_modern     the tree already has djui_modern; use its dedicated patches
+--dry-run         check only, write nothing
+--strict          disable the patch fuzz fallback, exact git apply matches only
+--revert          apply in reverse
 ```
 
 `--djui_modern` states that the target tree already has djui_modern installed;
@@ -215,16 +225,30 @@ only applies with fuzz has context that no longer matches the original file and
 is being placed by guesswork against neighbouring lines.
 `tools/preflight.sh` always passes `--strict`.
 
-The module is mounted (or placed) into the target tree as a whole; `install.sh`
-reads the patches from the module directory and applies them. UI text needs no
-install step: `tools/make_lang_c.py` compiles `lang/*.ini` into
+The installer equivalents:
+
+```sh
+sh install.sh                                # interactive: platform / upstream / djui_modern / build / package
+sh install.sh -y                             # all defaults (desktop + Chinese upstream + build)
+sh install.sh -a -d -y -p auto               # Android + djui_modern + package for this machine
+sh install.sh --dir ~/sm64coopdx --no-build  # install into an existing tree, no build
+sh install.sh --dry-run                      # print the plan; verifies patches if the tree exists
+```
+
+`-y` is `--yes`: no questions, dependencies get installed too. A missing
+essential (`git` / `make` / compiler) aborts immediately — patches may apply,
+but the build cannot, and failing at build time is harder to read.
+
+The module is placed into the target tree as a whole (the installer copies it;
+CI uses `cp -r`), and `tools/patch.sh` reads the patches from that directory.
+UI text needs no install step: `tools/make_lang_c.py` compiles `lang/*.ini` into
 `sm64iquedx_lang_data.h` and it is built with the module. A language that lacks
 a key falls back to English at runtime.
 
 ## Packaging
 
-`install.sh` only installs the module; it neither builds nor packages.
-`tools/package.sh` does the packaging:
+`tools/package.sh` is the only packaging entry point; `install.sh -p <format>`
+just calls it (and only builds first when you asked for a build).
 
 1. Collect `build/us_pc/` into `<source tree>/dist/` following the upstream
    release file list: `dynos`, `lang`, `mods`, `palettes`, the main executable,
@@ -268,8 +292,10 @@ windows, macOS arm64+intel, android), all sharing the same shape:
    `src/pc/djui_modern/`, then run its `install.sh --no-submodule`. Not
    `curl | bash` — that path relies on `git submodule add -b <ref>`, and `-b`
    only accepts branch names, so pinning a commit fails.
-4. Install this module (`--no-submodule`, plus `--djui_modern` when
-   djui_modern is present).
+4. Install this module: `cp -r` into `src/pc/sm64iquedx`, then run
+   `tools/patch.sh` (plus `--djui_modern` when djui_modern is present). Not
+   through `install.sh` — CI already has both checkouts, so the installer's
+   clone/dependency half is dead weight there; only the patches are needed.
 5. Build.
 6. Package (the Linux Arch package runs inside an archlinux container, because
    `makepkg` refuses to run as root).
@@ -281,8 +307,8 @@ run them locally. The only assertions kept are artefact-level ones: the aarch64
 brew libraries.
 
 There is also a separate `.github/workflows/preflight.yml`: every Monday (and
-whenever `patches/`, `install.sh`, `upstream.txt` or `tools/preflight.sh`
-change) it runs `tools/preflight.sh` plus the static
+whenever `patches/`, `install.sh`, `tools/patch.sh`, `upstream.txt` or
+`tools/preflight.sh` change) it runs `tools/preflight.sh` plus the static
 `check_patch_integrity.py`. It compiles nothing and finishes in seconds to
 minutes; it is the upstream-drift sentinel, so a moved upstream turns red long
 before the five-platform build would have finished.
@@ -297,7 +323,7 @@ extra directory is needed:
 git clone <upstream> work && cd work
 mkdir -p src/pc/sm64iquedx
 cp -r <this repository>/. src/pc/sm64iquedx/
-sh src/pc/sm64iquedx/install.sh --no-submodule
+sh src/pc/sm64iquedx/tools/patch.sh
 
 # edit the hooks in src/... and text/... here
 

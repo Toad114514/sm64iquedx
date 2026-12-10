@@ -63,31 +63,47 @@ Chinese characters, not localised content.
 
 ## Building
 
-You need an upstream source tree, a C compiler, and `git` plus `patch`.
+One-shot install (run from the module repo root; the script asks what you need):
 
 ```bash
-# Desktop (Chinese upstream; use coop-deluxe/sm64coopdx for the vanilla one)
+git clone https://github.com/toad114514/sm64iquedx && cd sm64iquedx
+sh install.sh
+```
+
+It asks for platform / upstream / djui_modern / build / package, checks the build
+dependencies (and installs the missing ones after you confirm), clones upstream into
+`./upstream`, drops the module in, then calls `tools/patch.sh`, `make`, and
+`tools/package.sh` when you asked for a package.
+
+Fully non-interactive:
+
+```bash
+sh install.sh -y                             # desktop + Chinese upstream + build
+sh install.sh -a -y                          # Android (needs SDK + NDK too)
+sh install.sh -d -y -p auto                  # add djui_modern, package for this machine
+sh install.sh --dir ~/sm64coopdx --no-build  # only install into an existing tree
+sh install.sh --dry-run                      # print the plan and check patches, touch nothing
+```
+
+Or bring your own tree and only stack the patches (safe to repeat):
+
+```bash
 git clone https://github.com/Shangshanruo666/sm64coopdx-Chinese --depth 1
 cd sm64coopdx-Chinese
 git clone https://github.com/toad114514/sm64iquedx --depth 1 src/pc/sm64iquedx
 
-sh src/pc/sm64iquedx/install.sh --root . --no-submodule   # apply patches
-make -j"$(nproc)"                                         # build
+sh src/pc/sm64iquedx/tools/patch.sh --root .   # apply patches
+make -j"$(nproc)"                              # build
 ```
 
-Android uses its own patch set:
-
-```bash
-sh src/pc/sm64iquedx/install.sh --root . --no-submodule --android
-```
-
-If the tree already has [djui_modern](https://github.com/Shangshanruo666/djui_modern),
-add `--djui_modern` — and the Chinese upstream is then **required**. There are also
-`--dry-run` (check only), `--revert` (roll back) and `--url` (different module
-remote); see `sh src/pc/sm64iquedx/install.sh --help` for the full list.
+Android uses its own patch set (`--android`). If the tree already has
+[djui_modern](https://github.com/Shangshanruo666/djui_modern), add `--djui_modern` —
+and the Chinese upstream is then **required**. The patch script also has `--dry-run`
+(check only), `--revert` (roll back) and `--strict` (exact `git apply` matches only);
+see `sh src/pc/sm64iquedx/tools/patch.sh --help`.
 
 To produce installers (`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` /
-portable zip), run this after building:
+portable zip), run this after building (`install.sh -p` calls it for you):
 
 ```bash
 sh src/pc/sm64iquedx/tools/package.sh -f all    # every format this machine can build
@@ -121,14 +137,14 @@ This repo stores only the changes, never a full copy of upstream:
 
 - `src/` — the module's own C/C++ sources; installed at `src/pc/sm64iquedx/src/` upstream
 - `patches/` — patches and applied-state markers, in three sets: desktop, Android, djui_modern
-- `install.sh` — mounts the module and applies patches (`--dry-run` checks only, `--revert` rolls back)
-- `tools/` — patch generation, language table generation, preflight (`preflight.sh`) and the packaging entry point (`package.sh`)
+- `install.sh` — one-shot installer: asks what you need, installs dependencies, clones upstream, then calls `patch.sh` and `package.sh`
+- `tools/` — patch generation, language table generation, preflight (`preflight.sh`), patch application (`patch.sh`) and the packaging entry point (`package.sh`)
 - `platform/` — per-platform packaging scripts
 - `upstream.txt` — the patch baseline and release version
 
 To stack the patches by hand without building, put the module at
-`src/pc/sm64iquedx` and run `sh install.sh --root <upstream> --no-submodule`;
-it is safe to run repeatedly.
+`src/pc/sm64iquedx` and run `sh tools/patch.sh --root <upstream>`; it is safe to
+run repeatedly.
 
 See [patches/README.en.md](patches/README.en.md) and
 [docs/LAYOUT.en.md](docs/LAYOUT.en.md) for details. Every document exists in both

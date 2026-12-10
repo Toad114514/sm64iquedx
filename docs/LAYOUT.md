@@ -40,8 +40,8 @@ src/pc/sm64iquedx/src/
 | `data/` | 编码映射、字库约束、固定标签与对话索引（编译期头文件，随源码一起） |
 | `lang/` | 界面文本，每个语言一个 ini |
 | `patches/` | 上游 hook 补丁与 `markers.txt`，详见 `patches/README.md` |
-| `install.sh` | 安装器：子模块挂载、补丁分级应用、幂等判定、回滚、`--dry-run/--strict` |
-| `tools/` | `make_patches.py`（补丁生成，含真 `git apply` 自检）、`preflight.sh`（按 `upstream.txt` 的 pin 预检补丁）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁静态检查）、`package.sh`（打包入口） |
+| `install.sh` | 一键安装器：问需求、补构建依赖、克隆上游、放模块，再按需调 `tools/patch.sh` 与 `tools/package.sh` |
+| `tools/` | `patch.sh`（补丁分级应用、幂等判定、回滚）、`make_patches.py`（补丁生成，含真 `git apply` 自检）、`preflight.sh`（按 `upstream.txt` 的 pin 预检补丁）、`make_lang_c.py`（语言表）、`check_patch_integrity.py`（补丁静态检查）、`package.sh`（打包入口） |
 | `platform/` | 各平台打包脚本，由 `tools/package.sh` 调用 |
 
 ## 字体与 ROM 的边界
@@ -136,7 +136,7 @@ sh tools/preflight.sh
 ```
 
 它按 `upstream.txt` 浅取四个目标（原版 / 汉化版 / Android 原版 / Android
-汉化版），把本模块拷进 `src/pc/sm64iquedx`，跑 `install.sh --dry-run --strict`，
+汉化版），把本模块拷进 `src/pc/sm64iquedx`，跑 `tools/patch.sh --dry-run --strict`，
 再断言实际检查的补丁数等于 `markers.txt` 里该平台的条数（桌面 24、Android
 25）。四条断言缺一不可：只看退出码的话，路径写错导致一个补丁都没跑也会绿；
 不带 `--strict` 的话，`patch --fuzz=2` 会把 1~2 行的上下文漂移糊过去 —— 实测
@@ -161,21 +161,29 @@ Russian、Spanish。新增语言时补一份 ini 再重跑生成器即可。
 带上 `--djui-modern` 时，生成器会额外为 djui_modern 改过的目标产出
 `.djui_modern.patch` 变体。
 
-## 安装器
+## 安装
 
-`install.sh` 的参数、源码树定位、子模块挂载、补丁分级应用、回滚和 dry-run
-流程与 `djui_modern` 一致：
+两件事分给两个脚本，边界很硬：
+
+| 脚本 | 只负责 |
+| --- | --- |
+| `install.sh` | 问需求 → 检测/（确认后）代装构建依赖 → 克隆上游（默认 `./upstream`）→ 把模块放进 `src/pc/sm64iquedx` → 按需编译、出包 |
+| `tools/patch.sh` | 把 `patches/` 打到已有源码树上：分级应用、幂等判定、事后校验回滚 |
+
+分开的理由是预检：`tools/preflight.sh` 要在四个目标上只验补丁，若补丁逻辑长在
+安装器里，它就不得不"为了验补丁先整套装一遍"。现在预检直接调 `patch.sh
+--dry-run --strict`。
+
+`tools/patch.sh` 的参数：
 
 ```text
---android
---root DIR
---url URL
---no-submodule
---djui_modern
---dry-run
---strict
---revert
-[分支]
+--root DIR        源码树（默认从脚本位置向上探测）
+--module DIR      模块目录（默认 <树>/src/pc/sm64iquedx，可指到本仓库）
+--android         用 Android 平台补丁
+--djui_modern     目标树已装 djui_modern，改用它的专用补丁
+--dry-run         只检查，不写盘
+--strict          关掉 patch 的 fuzz 兜底，只认 git apply 精确匹配
+--revert          反向应用
 ```
 
 `--djui_modern` 表示目标源码树里已经装了 djui_modern，这时改用它的专用
@@ -186,15 +194,29 @@ Russian、Spanish。新增语言时补一份 ini 再重跑生成器即可。
 补丁，实质是上下文已经对不上原文、按邻近行猜着插进去的。`tools/preflight.sh`
 固定用 `--strict`。
 
-模块随整个仓库挂载（或手动放置）到目标源码树，补丁由 `install.sh` 从模块目录
-读取并应用。界面文本不需要安装步骤：`lang/*.ini` 由 `tools/make_lang_c.py`
-编译成 `sm64iquedx_lang_data.h`，随模块一起构建；缺键的语言在运行期回退到
-English。
+`install.sh` 的等价用法：
+
+```sh
+sh install.sh                                # 交互：问平台/上游/djui_modern/编译/打包
+sh install.sh -y                             # 全默认（桌面 + 汉化上游 + 编译）
+sh install.sh -a -d -y -p auto               # Android + djui_modern + 自动出包
+sh install.sh --dir ~/sm64coopdx --no-build  # 只用已有源码树，不编译
+sh install.sh --dry-run                      # 只打印计划；树已存在时顺带验补丁
+```
+
+`-y` 同 `--yes`：不询问，依赖也直接装。依赖装不上的关键项（`git` / `make` /
+编译器）会直接终止 —— 补丁能打、编译必炸，拖到编译期才报错更难读。
+
+模块随整个仓库放置到目标源码树（安装器复制，CI 里是 `cp -r`），补丁由
+`tools/patch.sh` 从模块目录读取并应用。界面文本不需要安装步骤：`lang/*.ini` 由
+`tools/make_lang_c.py` 编译成 `sm64iquedx_lang_data.h`，随模块一起构建；缺键的
+语言在运行期回退到 English。
 
 ## 上游版本
 
-安装器不检查上游版本，只确认目标目录是 sm64coopdx 源码树（`Makefile`、
-`src/pc/djui/`、`src/pc/pc_main.c`、`src/pc/djui/djui.c`）。版本漂移由补丁
+安装器和 `tools/patch.sh` 都不检查上游版本，只确认目标目录是 sm64coopdx
+源码树（`Makefile`、`src/pc/djui/`、`src/pc/pc_main.c`、`src/pc/djui/djui.c`）。
+版本漂移由补丁
 应用分级（`git apply` → `patch --fuzz=0` → `patch --fuzz=2`）、`markers.txt`
 幂等判定和失败后的人工合并指引兜住。
 
@@ -203,7 +225,8 @@ English。
 
 ## 打包
 
-`install.sh` 只负责装模块，不编译也不打包。出包靠 `tools/package.sh`：
+唯一出包入口是 `tools/package.sh`；`install.sh -p <格式>` 只是替你调它（并且
+只在你要求编译时才先 `make`）。
 
 1. 按上游发布包的文件清单把 `build/us_pc/` 收进 `<源码树>/dist/`：`dynos`
    `lang` `mods` `palettes`、主程序、`coopdx_updater`、`coop.map`，以及
@@ -238,7 +261,9 @@ windows / macOS arm64+intel / android），每个都是同一个形状：
 3. 装 `djui_modern`：按 commit 克隆再拷进 `src/pc/djui_modern/`，然后跑它的
    `install.sh --no-submodule`。不走 `curl | bash`——那条路径靠
    `git submodule add -b <ref>`，而 `-b` 只认分支名，钉 commit 会失败。
-4. 装本模块（`--no-submodule`，装了 djui_modern 时加 `--djui_modern`）。
+4. 装本模块：`cp -r` 进 `src/pc/sm64iquedx`，再跑 `tools/patch.sh`（装了
+   djui_modern 时加 `--djui_modern`）。不走 `install.sh`——CI 里上游和模块都是
+   现成检出，安装器那套克隆/依赖逻辑用不上，只有补丁是需要的。
 5. 编译。
 6. 打包（Linux 的 Arch 包在 archlinux 容器里跑，因为 `makepkg` 拒绝 root）。
 7. 上传 artifact。
@@ -248,9 +273,10 @@ windows / macOS arm64+intel / android），每个都是同一个形状：
 macOS 的 `.app` 不能链回 brew 的库。
 
 另有一条独立的 `.github/workflows/preflight.yml`：每周一（以及改了 `patches/`、
-`install.sh`、`upstream.txt`、`tools/preflight.sh` 时）跑 `tools/preflight.sh`，
-外加 `check_patch_integrity.py` 的静态检查。它不编译、几十秒到几分钟结束，
-作用是上游漂移的哨兵 —— 五个平台的编译要跑很久，而上游一改就红能省掉那段时间。
+`install.sh`、`tools/patch.sh`、`upstream.txt`、`tools/preflight.sh` 时）跑
+`tools/preflight.sh`，外加 `check_patch_integrity.py` 的静态检查。它不编译、
+几十秒到几分钟结束，作用是上游漂移的哨兵 —— 五个平台的编译要跑很久，而上游
+一改就红能省掉那段时间。
 
 ## 改动上游 hook
 
@@ -261,7 +287,7 @@ macOS 的 `.app` 不能链回 brew 的库。
 git clone <上游> work && cd work
 mkdir -p src/pc/sm64iquedx
 cp -r <本仓库>/. src/pc/sm64iquedx/
-sh src/pc/sm64iquedx/install.sh --no-submodule
+sh src/pc/sm64iquedx/tools/patch.sh
 
 # 在这里改 src/... 与 text/... 的 hook
 

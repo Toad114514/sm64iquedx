@@ -46,7 +46,7 @@
 - 内置独立字体系统，代码层面完全支持中文
 - DJUI 中文字库支持，可复用汉化上游的 Unifont 图集（共 6791 字，可解决一些缺字问题）
 - 支持汉化 Romhacks 模组的对话框（因上）
-- 标题画面汉化支持，使用 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 显示标题画面（**注意你可能会遇到纹理花屏渲染问题，详见 #1**）
+- 标题画面汉化支持，使用 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 显示标题画面（**注意你可能会遇到纹理花屏渲染问题，详见 [#1](https://github.com/toad114514/sm64iquedx/issues/1)**）
 - 可与 [djui\_modern](https://github.com/Shangshanruo666/djui_modern) 模块共存（**必须搭配汉化上游**，目前 djui_modern 还没有支持原版 Coopdx）
 - 热切换，切换神游资源无需重启
 - 桌面 / 安卓 多平台支持
@@ -54,30 +54,45 @@
 
 ## 编译
 
-编译前需要先安装 `gcc` / `git` / `patch` / 一些 OpenGL 库，根据各自发行版不同选择对应的包安装
+一键安装（在模块仓库根目录运行，脚本会问你要什么）：
 
 ```bash
-# 桌面版（汉化上游；换成 coop-deluxe/sm64coopdx 就是原版上游）
+git clone https://github.com/toad114514/sm64iquedx && cd sm64iquedx
+sh install.sh
+```
+
+它依次做：问平台 / 上游 / djui\_modern / 编译 / 打包 → 检查构建依赖（缺的会在你
+确认后代装）→ 把上游克隆到 `./upstream` 并放入本模块 → 调 `tools/patch.sh` 打补丁
+→ `make` → 按需要调 `tools/package.sh` 出包。之后不再干别的。
+
+不想被问就全给参数：
+
+```bash
+sh install.sh -y                             # 桌面 + 汉化上游 + 编译，不出包
+sh install.sh -a -y                          # Android（额外要求 SDK + NDK）
+sh install.sh -d -y -p auto                  # 再加 djui_modern，并按本机自动出包
+sh install.sh --dir ~/sm64coopdx --no-build  # 只往已有源码树里装模块和补丁
+sh install.sh --dry-run                      # 只打印计划 + 验补丁，不写盘
+```
+
+也可以自己准备源码树，只叠补丁（重复执行安全）：
+
+```bash
 git clone https://github.com/Shangshanruo666/sm64coopdx-Chinese --depth 1
 cd sm64coopdx-Chinese
 git clone https://github.com/toad114514/sm64iquedx --depth 1 src/pc/sm64iquedx
 
-sh src/pc/sm64iquedx/install.sh --root . --no-submodule   # 打补丁
-make -j"$(nproc)"                                         # 编译
+sh src/pc/sm64iquedx/tools/patch.sh --root .   # 打补丁
+make -j"$(nproc)"                              # 编译
 ```
 
-Android 用 `--android` 走另一套补丁：
+给 Android 树打补丁用 `--android`；装过 [djui\_modern](https://github.com/Shangshanruo666/djui_modern)
+的树加 `--djui_modern`，并且**必须**用汉化上游。补丁脚本还有 `--dry-run`（只检查
+不写盘）、`--revert`（回滚）、`--strict`（只认 `git apply` 的精确匹配），完整列表见
+`sh src/pc/sm64iquedx/tools/patch.sh --help`。
 
-```bash
-sh src/pc/sm64iquedx/install.sh --root . --no-submodule --android
-```
-
-装过 [djui\_modern](https://github.com/Shangshanruo666/djui_modern) 的树，多加一个  
-`--djui_modern`，并且**必须**用汉化上游。除此之外还有 `--dry-run`（只检查不写盘）、  
-`--revert`（回滚）、`--url`（换模块源），完整列表见 `sh src/pc/sm64iquedx/install.sh --help`。
-
-想直接出安装包（`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` / 便携 zip），  
-编译完再跑：
+想直接出安装包（`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` / 便携 zip），
+编译完再跑（`install.sh -p` 也会替你调它）：
 
 ```bash
 sh src/pc/sm64iquedx/tools/package.sh -f all    # 本机装了几种打包工具就出几种
@@ -105,13 +120,13 @@ sh src/pc/sm64iquedx/tools/package.sh -f deb    # 只要 .deb
 
 - `src/` —— 模块自身的 C/C++ 源码，安装后落在上游的 `src/pc/sm64iquedx/src/`
 - `patches/` —— 补丁与已应用标记，按平台分成桌面 / Android / djui_modern 三套
-- `install.sh` —— 挂模块、打补丁（`--dry-run` 只检查，`--revert` 回滚）
-- `tools/` —— 补丁生成、语言表生成、预检（`preflight.sh`）与打包入口（`package.sh`）
+- `install.sh` —— 一键安装器：问需求、补依赖、克隆上游、放模块，再按需调 `patch.sh` 与 `package.sh`
+- `tools/` —— 补丁生成、语言表生成、预检（`preflight.sh`）、补丁应用（`patch.sh`）与打包入口（`package.sh`）
 - `platform/` —— 各平台打包脚本
 - `upstream.txt` —— 补丁基线与发布版本
 
 只想手动叠补丁、不编译时，把模块放进 `src/pc/sm64iquedx` 后跑  
-`sh install.sh --root <上游目录> --no-submodule`，重复执行安全。
+`sh tools/patch.sh --root <上游目录>`，重复执行安全。
 
 细节见 [patches/README.md](patches/README.md) 与 [docs/LAYOUT.md](docs/LAYOUT.md)。  
 文档均提供中英双语：本页（[English](README.en.md)）、[patches/README](patches/README.en.md)、[docs/LAYOUT](docs/LAYOUT.en.md)。两份内容必须同步改。

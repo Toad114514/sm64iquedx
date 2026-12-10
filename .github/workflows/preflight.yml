@@ -7,7 +7,7 @@ name: Patch preflight
 #   · 它不产出任何东西，几十秒到几分钟就完，塞进 Build 只是白等五个平台；
 #   · 它真正的用途是「上游动了」的哨兵 —— 每周跑一次，上游一漂移就红，
 #     在有人发版之前先把问题暴露出来；
-#   · 改补丁/改 install.sh 时也立刻跑一次，比等五个平台的编译快得多。
+#   · 改补丁/改 tools/patch.sh 时也立刻跑一次，比等五个平台的编译快得多。
 #
 # 四个目标：原版 CoopDX、汉化版、Android 原版、Android 汉化版。
 # 都是 depth=1 浅取，不拉历史。
@@ -20,6 +20,7 @@ on:
       - 'patches/**'
       - 'install.sh'
       - 'upstream.txt'
+      - 'tools/patch.sh'
       - 'tools/preflight.sh'
       - 'tools/make_patches.py'
       - '.github/workflows/preflight.yml'
@@ -28,6 +29,7 @@ on:
       - 'patches/**'
       - 'install.sh'
       - 'upstream.txt'
+      - 'tools/patch.sh'
       - 'tools/preflight.sh'
       - 'tools/make_patches.py'
 

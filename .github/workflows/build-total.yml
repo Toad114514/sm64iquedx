@@ -119,7 +119,7 @@ jobs:
           mkdir -p sm64coopdx/src/pc/sm64iquedx
           cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
           rm -rf sm64coopdx/src/pc/sm64iquedx/.git
-          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
@@ -214,7 +214,7 @@ jobs:
           mkdir -p sm64coopdx/src/pc/sm64iquedx
           cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
           rm -rf sm64coopdx/src/pc/sm64iquedx/.git
-          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
@@ -305,7 +305,7 @@ jobs:
           mkdir -p sm64coopdx/src/pc/sm64iquedx
           cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
           rm -rf sm64coopdx/src/pc/sm64iquedx/.git
-          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
@@ -399,7 +399,7 @@ jobs:
           mkdir -p sm64coopdx/src/pc/sm64iquedx
           cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
           rm -rf sm64coopdx/src/pc/sm64iquedx/.git
-          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --no-submodule \
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译
@@ -502,7 +502,7 @@ jobs:
           mkdir -p sm64coopdx/src/pc/sm64iquedx
           cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
           rm -rf sm64coopdx/src/pc/sm64iquedx/.git
-          sh sm64coopdx/src/pc/sm64iquedx/install.sh --root sm64coopdx --android --no-submodule \
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx --android \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
       - name: 编译并打 APK

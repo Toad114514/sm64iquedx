@@ -30,7 +30,7 @@ NN-原版文件名.android.djui_modern.patch    Android 基线（已装 djui_mod
 ```
 
 变体的基线是"上游 + djui_modern 的改动"，内容是"基线再装上本模块"。
-安装器加 `--djui_modern` 时用它们替代同名普通补丁；没加时用普通补丁。
+`tools/patch.sh --djui_modern` 时用它们替代同名普通补丁；没加时用普通补丁。
 
 `markers.txt` 第 5 个字段是模式，取 `normal` 或 `djui_modern`。
 
@@ -106,7 +106,7 @@ bool sm64iquedx_is_cn_string(const u8 *str) {
 已应用标记由生成器从补丁新增行里自动挑选：取一条原版中不存在、长度不小于 6、
 且不含 `|` 的行。标记只由本补丁引入，因此不会与上游原有内容冲突。
 
-安装器在应用前用它判断补丁是否已经打过，应用后再复核一次——复核不通过就立刻
+`tools/patch.sh` 在应用前用它判断补丁是否已经打过，应用后再复核一次——复核不通过就立刻
 反向回滚，不留半坏的源码树。
 
 ## 生成

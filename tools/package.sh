@@ -4,9 +4,10 @@
 #   sh tools/package.sh [-f 格式] [--root 源码树] [--build 构建目录]
 #                      [--dist 成品目录] [--version 版本] [--apk]
 #
-# 为什么要单独有这个脚本：模块化之后本模块只负责「装模块」，`install.sh` 不再
-# 编译也不再打包，而 platform/ 下七套脚本仍在。它们原本默认「自己就在
-# <仓库根>/platform/ 下、成品在 <仓库根>/dist/」；现在脚本住在
+# 为什么要单独有这个脚本：本模块的补丁应用在 tools/patch.sh，出包就在这里。
+# `install.sh -p <格式>` 只是替你调本脚本（并在你要求编译时先 make），
+# 直接跑它也行。而 platform/ 下七套脚本原本默认「自己就在 <仓库根>/platform/
+# 下、成品在 <仓库根>/dist/」；现在脚本住在
 # <源码树>/src/pc/sm64iquedx/platform/，那个假设不成立。所以这里统一：
 #
 #   * 收集：<构建目录>/{dynos,lang,mods,palettes,主程序,*.so,*.dll,*.dylib} → dist/
