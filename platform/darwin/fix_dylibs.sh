@@ -15,7 +15,8 @@
 # 递归处理随包 dylib 自己的依赖（sdl2-compat 就依赖 libSDL3.0.dylib，只拷
 # libSDL2 是一半）。改完的 Mach-O 签名失效，统一重签。
 #
-# 非 macOS 上没有 otool，直接跳过（Linux 上打 zip 也会走到这里）。
+# 非 macOS 上没有 otool，直接跳过（Linux 上打 zip 也会走到这里）；macOS 上
+# 找不到工具是硬错误 —— 悄悄跳过等于把一个「只有本机能跑」的包当成功。
 set -eu
 
 usage() {
@@ -39,9 +40,48 @@ if [ ! -d "$dir" ]; then
     exit 1
 fi
 
-if ! command -v otool >/dev/null 2>&1 || ! command -v install_name_tool >/dev/null 2>&1; then
-    echo "[i] 没有 otool / install_name_tool（不是 macOS），跳过 dylib 绑定" >&2
+# ── 工具定位 ────────────────────────────────────────────────────────────────
+# 顺序：PATH → xcrun → llvm-* 别名。别写死 /usr/bin：有的 macOS 镜像里
+# install_name_tool 只在工具链目录里，PATH 上没有（曾经因此静默跳过、CI 假绿）。
+#
+# 只有 macOS 才自动找工具：Linux 上装了 llvm 也会带着 llvm-otool /
+# llvm-install-name-tool，自动认它们会让「不是 macOS 就跳过」变成一堆
+# 「not recognized as a valid object file」。要在这类机器上跑（测试桩、
+# 交叉打包），显式给 OTOOL= 和 INSTALL_NAME_TOOL=。
+find_tool() {
+    if command -v "$1" >/dev/null 2>&1; then
+        command -v "$1"
+        return 0
+    fi
+    if command -v xcrun >/dev/null 2>&1; then
+        p=$(xcrun -f "$1" 2>/dev/null) || p=
+        if [ -n "$p" ] && [ -x "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    fi
+    if command -v "llvm-$1" >/dev/null 2>&1; then
+        command -v "llvm-$1"
+        return 0
+    fi
+    return 1
+}
+
+if [ "$(uname -s)" = Darwin ]; then
+    [ -n "${OTOOL:-}" ] || { OTOOL=$(find_tool otool) || OTOOL=; }
+    [ -n "${INSTALL_NAME_TOOL:-}" ] || { INSTALL_NAME_TOOL=$(find_tool install_name_tool) || INSTALL_NAME_TOOL=; }
+elif [ -z "${OTOOL:-}" ] && [ -z "${INSTALL_NAME_TOOL:-}" ]; then
+    echo "[i] 不是 macOS（没有 otool / install_name_tool），跳过 dylib 绑定" >&2
     exit 0
+fi
+
+if [ -z "${OTOOL:-}" ] || [ -z "${INSTALL_NAME_TOOL:-}" ]; then
+    # 这个分支以前是 exit 0 —— macOS 上悄悄跳过 = 出一个「只有本机能跑」的包，
+    # 而 CI 的断言看起来还是绿的。宁可红。
+    echo "[x] 找不到 otool / install_name_tool，无法补 dylib" >&2
+    echo "    macOS 上先确认命令行工具：xcode-select -p" >&2
+    echo "    或手动指定：OTOOL=/path/to/otool INSTALL_NAME_TOOL=/path/to/install_name_tool sh $0 ..." >&2
+    exit 1
 fi
 
 brew_prefix=$(brew --prefix 2>/dev/null || true)
@@ -57,19 +97,21 @@ touched=$tmp/touched
 : > "$touched"
 
 bundled=0
+changed=0
 failed=0
 : > "$tmp/missing"
 : > "$tmp/unresolved"
+: > "$tmp/stuck"
 
 # otool -L 的第一行是文件名，后面每行 "<路径> (compatibility version ...)"
 list_deps() {
-    otool -L "$1" 2>/dev/null | tail -n +2 |
+    "$OTOOL" -L "$1" 2>/dev/null | tail -n +2 |
         sed -e 's/^[[:space:]]*//' -e 's/ (compatibility version.*$//' -e '/^$/d'
 }
 
 # LC_RPATH：cmd LC_RPATH / cmdsize N / path <...> (offset N)
 list_rpaths() {
-    otool -l "$1" 2>/dev/null | awk '
+    "$OTOOL" -l "$1" 2>/dev/null | awk '
         /cmd LC_RPATH/            { want = 1; next }
         want && $1 == "path"      { print $2; want = 0 }
         want && /cmd [A-Z]/       { want = 0 }
@@ -166,8 +208,20 @@ pick_name() {
 # 顶层所有 Mach-O：主程序、coopdx_updater、随包 dylib
 for f in "$dir"/*; do
     [ -f "$f" ] || continue
-    otool -L "$f" >/dev/null 2>&1 && enqueue "$f"
+    "$OTOOL" -L "$f" >/dev/null 2>&1 && enqueue "$f"
 done
+
+scanned=$(wc -l < "$seen" | tr -d ' ')
+echo "[i] 扫到 $scanned 个 Mach-O ｜ otool=$OTOOL ｜ install_name_tool=$INSTALL_NAME_TOOL"
+
+# 兜住「工具在、但一个 Mach-O 都认不出来」：那样后面整段都是空转，脚本会
+# 一路退 0 而包其实没被补过 —— 这正是上一轮 CI 假绿的样子。
+if ! grep -Fqx -- "$dir/sm64coopdx" "$seen" 2>/dev/null; then
+    echo "[x] 没在 $dir 里认出主程序 sm64coopdx（otool 读不了 Mach-O？）" >&2
+    echo "    otool=$OTOOL" >&2
+    "$OTOOL" -L "$dir/sm64coopdx" 2>&1 | sed -n '1,3p' | sed 's/^/    /' >&2 || true
+    exit 1
+fi
 
 while [ -s "$todo" ]; do
     f=$(head -n 1 "$todo")
@@ -206,7 +260,7 @@ while [ -s "$todo" ]; do
         if [ ! -f "$dir/$rel" ]; then
             cp -f "$src" "$dir/$rel"
             chmod u+w "$dir/$rel"
-            install_name_tool -id "$new" "$dir/$rel" 2>/dev/null || true
+            "$INSTALL_NAME_TOOL" -id "$new" "$dir/$rel" 2>/dev/null || true
             echo "[i] 收进 $rel  ← $src"
             bundled=$((bundled + 1))
             enqueue "$dir/$rel"
@@ -220,13 +274,30 @@ while [ -s "$todo" ]; do
             if [ ${#new} -gt ${#dep} ]; then
                 echo "[!] 新路径比旧的更长（$dep → $new），若报 do not fit 需重链加 -headerpad_max_install_names" >&2
             fi
-            if install_name_tool -change "$dep" "$new" "$f" 2>"$tmp/err"; then
-                mark_touched "$f"
+
+            if "$INSTALL_NAME_TOOL" -change "$dep" "$new" "$f" 2>"$tmp/err"; then
+                :
+            elif command -v codesign >/dev/null 2>&1 &&
+                 codesign --remove-signature "$f" >/dev/null 2>&1 &&
+                 "$INSTALL_NAME_TOOL" -change "$dep" "$new" "$f" 2>"$tmp/err"; then
+                # arm64 上对「已签名」的二进制 install_name_tool 会拒绝改，
+                # 先去掉签名再试（末尾统一重签，去掉不影响成品）
+                :
             else
-                echo "[!] 改写失败：$(basename "$f") ← $dep" >&2
+                printf '  %s ← %s（改写失败）\n' "$(basename "$f")" "$dep" >> "$tmp/stuck"
                 sed -n '1,3p' "$tmp/err" >&2
                 failed=1
+                continue
             fi
+
+            # 说完就完：-change 返回 0 但旧路径还在的话，这一步等于没做，
+            # 后面的断言会红在一个看不出原因的地方。这里当场对账。
+            if list_deps "$f" | grep -Fqx -- "$dep"; then
+                printf '  %s ← %s（改写后旧路径还在）\n' "$(basename "$f")" "$dep" >> "$tmp/stuck"
+                failed=1
+            fi
+            changed=$((changed + 1))
+            mark_touched "$f"
         fi
     done < "$tmp/deps"
 done
@@ -255,18 +326,19 @@ fi
 : > "$tmp/leak"
 for f in "$dir"/*; do
     [ -f "$f" ] || continue
-    otool -L "$f" >/dev/null 2>&1 || continue
+    "$OTOOL" -L "$f" >/dev/null 2>&1 || continue
     list_deps "$f" | grep '^/' | grep -v -E '^/(usr/lib|System|Library/Apple)/' |
         sed -e "s|^|  $(basename "$f") → |" >> "$tmp/leak" || true
 done
 
-if [ -s "$tmp/leak" ] || [ -s "$tmp/missing" ] || [ -s "$tmp/unresolved" ] || [ "$failed" -ne 0 ]; then
+if [ -s "$tmp/leak" ] || [ -s "$tmp/missing" ] || [ -s "$tmp/unresolved" ] || [ -s "$tmp/stuck" ] || [ "$failed" -ne 0 ]; then
     echo "包内仍有指向包外的库引用（换台机器跑不起来）：" >&2
     [ -s "$tmp/leak" ] && cat "$tmp/leak" >&2
     [ -s "$tmp/missing" ] && cat "$tmp/missing" >&2
     [ -s "$tmp/unresolved" ] && cat "$tmp/unresolved" >&2
+    [ -s "$tmp/stuck" ] && cat "$tmp/stuck" >&2
     [ "$failed" -eq 0 ] || echo "  （上面有 install_name_tool / codesign 失败的项）" >&2
     exit 1
 fi
 
-echo "[i] dylib 绑定完成：新收进 $bundled 个，包内依赖全部可解析"
+echo "[i] dylib 绑定完成：Mach-O $scanned 个 ｜ 改写 $changed 处 ｜ 新收进 $bundled 个 ｜ 包内依赖全部可解析"
