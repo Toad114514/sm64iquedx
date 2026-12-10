@@ -28,18 +28,16 @@
 
 ## 使用
 
-你必须拥有一个合法的《神游马力欧64》ROM，本仓库不包含 ROM 和任何纹理。
+你必须拥有一个合法的《神游马力欧64》Z64 ROM，本仓库不包含 ROM 和任何纹理。
 
-```text
-Super Mario 64 (Ch) (iQue) [!]
-MD5  29047fba820695bd14c5bd7aa1aa4400
+```
+29047fba820695bd14c5bd7aa1aa4400  ./Super Mario 64 (Ch) (iQue) [!].z64
 ```
 
-确认无误后，把 ROM 放到已装好本模块的 sm64coopdx 程序根目录，或它的一级子目录，  
-或用户目录，文件名任意。
+确认无误后，把 ROM 放到已装好本模块的 sm64coopdx 程序根目录/用户目录
 
-如果操作无误，设置 → 杂项 里会多出「sm64iquedx 设置」，  
-神游那一套默认已经打开（两套字库二选一，DJUI 字库默认关闭）。
+如果操作无误，你可以在 设置 → 杂项 里发现「sm64iquedx 设置」，
+默认是神游配置（神游字库 + 神游纹理）
 
 ## 特性
 
@@ -47,19 +45,16 @@ MD5  29047fba820695bd14c5bd7aa1aa4400
 - 接近一比一复刻《神游马力欧64》的对话、字幕、菜单、贴图
 - 内置独立字体系统，代码层面完全支持中文
 - DJUI 中文字库支持，可复用汉化上游的 Unifont 图集（共 6791 字，可解决一些缺字问题）
-- 标题画面汉化支持：coopdx 默认跳过标题画面，装 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 才会显示；装了这个 mod 之后 Press Start 屏花屏是 CoopDX 自身的 bug，与本模块无关
+- 支持汉化 Romhacks 模组的对话框（因上）
+- 标题画面汉化支持，使用 [Vanilla SM64 Title Screen](https://mods.sm64coopdx.com/mods/vanilla-sm64-title-screen.1287/) 显示标题画面（**注意你可能会遇到纹理花屏渲染问题，详见 #1**）
 - 可与 [djui\_modern](https://github.com/Shangshanruo666/djui_modern) 模块共存（**必须搭配汉化上游**，目前 djui_modern 还没有支持原版 Coopdx）
-- 支持汉化 Romhacks
 - 热切换，切换神游资源无需重启
 - 桌面 / 安卓 多平台支持
 - 支持生成特定系统的软件包
 
-**字库只解决"怎么画字"**：中文文本本身来自神游 ROM 的对话表，所以想看中文剧情  
-仍然需要那份 ROM。只开 DJUI 字库得到的是"能画汉字的字体"，不是汉化内容。
-
 ## 编译
 
-需要上游源码树、一个 C 编译器，以及 `git` 和 `patch`。
+编译前需要先安装 `gcc` / `git` / `patch` / 一些 OpenGL 库，根据各自发行版不同选择对应的包安装
 
 ```bash
 # 桌面版（汉化上游；换成 coop-deluxe/sm64coopdx 就是原版上游）
@@ -91,8 +86,7 @@ sh src/pc/sm64iquedx/tools/package.sh -f deb    # 只要 .deb
 
 成品在源码树根的 `dist/`。缺工具只会警告跳过，不会中断。
 
-也可以 fork 后用 GitHub Actions 自己编译（`.github/workflows/build-total.yml`，  
-五个平台全出包），或到上善若的汉化群 <https://qm.qq.com/q/twjhRVjgWs> 找我要成品  
+也可以 fork 后用 GitHub Actions 自己编译，或到上善若的汉化群 <https://qm.qq.com/q/twjhRVjgWs> 找我要成品  
 *（为控制国内马里奥圈小鬼数量不直接发布）*。
 
 ## 提交 Issue
