@@ -259,6 +259,12 @@ macOS 还多一道：`collect_dist` 收成品时补一次（`mkmac.sh` 会把摊
 硬编码名字，按 `otool -L` 的实际结果逐个补（并递归处理随包 dylib 自己的依赖，
 `sdl2-compat` 就依赖 `libSDL3.0.dylib`），补不齐就退出非 0，不把废包打出去。
 
+签名那一步的判据是「最后能不能验签通过」，不是「每次 `codesign` 的返回码」：
+先整包 `--deep` 签一次，再对 `codesign --verify` 不过的逐个补签（失败还会依次
+清扩展属性、摘掉旧签名块再试）。全签不上时：`arm64` 上直接算失败（内核拒绝加载
+无签名二进制），`x86_64` 上摘掉失效签名并打警告（dyld 不强制校验）—— 留着失效
+的旧签名比没有更糟，Gatekeeper 会判成品已损坏。
+
 ```sh
 sh tools/package.sh -f all
 sh tools/package.sh -f deb                      # 只出 .deb

@@ -166,12 +166,22 @@ fi
 
 # Apple Silicon 上未签名的 arm64 可执行文件会被内核直接拒绝，ad-hoc 签名即可；
 # 这不是公证（notarization），从网上下载的包仍会被 Gatekeeper 拦一次。
+# 签名失败不再只说一句「失败」：codesign 的原话要打出来，否则出了「只有本机能跑」
+# 的包也无从下手（它的错误五花八门：扩展属性、旧签名块坏掉、bundle 结构不对…）。
 if command -v codesign >/dev/null 2>&1; then
-    if codesign --force --deep --sign - "$app" >/dev/null 2>&1; then
-        echo "[i] 已做 ad-hoc 签名"
+    signerr=$(mktemp)
+    if codesign --force --deep --sign - --timestamp=none "$app" 2>"$signerr"; then
+        if codesign --verify --deep "$app" >/dev/null 2>&1; then
+            echo "[i] 已做 ad-hoc 签名"
+        else
+            echo "[!] 签完了但验签不通过（arm64 机器上可能起不来）" >&2
+            codesign --verify --deep "$app" 2>&1 | sed -n '1,3p' | sed 's/^/    /' >&2 || true
+        fi
     else
         echo "[!] ad-hoc 签名失败（不影响打包，但 arm64 机器上可能起不来）" >&2
+        sed -n '1,3p' "$signerr" | sed 's/^/    /' >&2 || true
     fi
+    rm -f "$signerr"
 fi
 
 echo "已生成 $app"

@@ -314,16 +314,15 @@ while [ -s "$todo" ]; do
         fi
 
         if [ "$dep" != "$new" ]; then
-            # 换的名字更长时，Mach-O 头里可能塞不下（上游链接时没留 headerpad）。
-            # 真塞不下会在下面 -change 报 "do not fit"，那时只能重链并加
-            # -Wl,-headerpad_max_install_names。
-            if [ ${#new} -gt ${#dep} ]; then
-                echo "[!] 新路径比旧的更长（$dep → ${new}），若报 do not fit 需重链加 -headerpad_max_install_names" >&2
-            fi
-
             if ! retool -change "$dep" "$new" "$f"; then
                 printf '  %s ← %s（改写失败）\n' "$(basename "$f")" "$dep" >> "$tmp/stuck"
                 sed -n '1,3p' "$tmp/err" >&2
+                # 只在真失败时提 headerpad：换的名字更长时 Mach-O 头里可能塞不下
+                # （上游链接时没留 headerpad_max_install_names）。这条以前是「只要
+                # 变长就先打一行警告」，日志里全是噪音，其实绝大多数都改成功了。
+                if [ ${#new} -gt ${#dep} ]; then
+                    echo "    （新路径比旧的更长，若上面报 do not fit 只能重链时加 -Wl,-headerpad_max_install_names）" >&2
+                fi
                 failed=1
                 continue
             fi
@@ -340,23 +339,97 @@ while [ -s "$todo" ]; do
     done < "$tmp/deps"
 done
 
+# ── 重签 ────────────────────────────────────────────────────────────────────
 # 改过 Mach-O 之后原签名必然失效；arm64 上签名无效 = 内核直接拒绝加载。
+#
+# 判据不是「每个文件 codesign 的返回码」，而是「最后能不能验签通过」。x86_64 的
+# runner 上就出过这种情形：逐个文件签全部报失败，而随后的一次整包 `--deep` 签名
+# 是成功的（整个 .app 验签通过）。先整包签，再按 verify 的结果补签，只有补不上
+# 才算数 —— 否则又是「中间步骤的返回码 ≠ 最终状态」那类假红/假绿。
+sign_one() {
+    codesign --force --sign - --timestamp=none "$1" 2>"$tmp/err" && return 0
+    # 扩展属性（从 dmg/zip 拷出来常带 com.apple.*）会让 codesign 报
+    # "resource fork, Finder information, or similar detritus not allowed"
+    if command -v xattr >/dev/null 2>&1; then
+        xattr -cr "$1" 2>/dev/null || true
+    fi
+    codesign --force --sign - --timestamp=none "$1" 2>"$tmp/err" && return 0
+    # install_name_tool 撑大 load command 之后，旧签名块里的偏移全乱了，codesign
+    # 读它会当场失败。摘掉再签一次。
+    codesign --remove-signature "$1" >/dev/null 2>&1 || true
+    codesign --force --sign - --timestamp=none "$1" 2>"$tmp/err"
+}
+
+verify_one() {
+    codesign --verify "$1" >/dev/null 2>&1
+}
+
+: > "$tmp/signfail"
+: > "$tmp/unsigned"
+
 if [ -s "$touched" ]; then
-    if command -v codesign >/dev/null 2>&1; then
-        while IFS= read -r f; do
-            codesign --force --sign - "$f" >/dev/null 2>&1 ||
-                { echo "[!] 重签失败：$f" >&2; failed=1; }
-        done < "$touched"
-        if [ -n "$bundle" ]; then
-            # 上游那个 Info.plist 很简陋（没有 CFBundleIdentifier），签名可能被
-            # codesign 拒；这不是致命问题 —— 真正出包时 mkmac.sh 会用自己的
-            # plist 重建 .app 再签一次。
-            codesign --force --deep --sign - "$bundle" >/dev/null 2>&1 ||
-                echo "[!] .app 整体重签失败（出包时还会再签一次，先不拦）" >&2
-        fi
-    else
+    if ! command -v codesign >/dev/null 2>&1; then
         echo "[!] 没有 codesign：改过的 Mach-O 签名已失效，arm64 上起不来" >&2
         failed=1
+    else
+        # 整包签一次：这是 codesign 最正常的调用方式，而且 dmg/zip 里装的正是这个
+        # .app。上游那个 Info.plist 很简陋（没有 CFBundleIdentifier），bundle 模式
+        # 可能被拒 —— 那就退回逐个文件签，不在这里判死。
+        if [ -n "$bundle" ]; then
+            codesign --force --deep --sign - --timestamp=none "$bundle" 2>"$tmp/err" ||
+                printf '  .app ← %s\n' "$(head -n 1 "$tmp/err")" >> "$tmp/signfail"
+        fi
+
+        resigned=0
+        while IFS= read -r f; do
+            verify_one "$f" && continue
+            if sign_one "$f" && verify_one "$f"; then
+                resigned=$((resigned + 1))
+                continue
+            fi
+            printf '  %s ← %s\n' "$(basename "$f")" "$(head -n 1 "$tmp/err")" >> "$tmp/signfail"
+            printf '%s\n' "$f" >> "$tmp/unsigned"
+        done < "$touched"
+        if [ "$resigned" -gt 0 ]; then
+            if [ -n "$bundle" ]; then
+                echo "[i] 整包签名没覆盖到，补签 $resigned 个"
+            else
+                echo "[i] 逐个签了 $resigned 个 Mach-O"
+            fi
+        fi
+
+        if [ -s "$tmp/unsigned" ]; then
+            # 留着「失效的旧签名」比没有更糟：Gatekeeper 会判成品已损坏（连右键
+            # 打开都不给），而未签名只是「未识别开发者」。一律摘掉。
+            while IFS= read -r f; do
+                codesign --remove-signature "$f" >/dev/null 2>&1 || true
+            done < "$tmp/unsigned"
+            n=$(wc -l < "$tmp/unsigned" | tr -d ' ')
+            echo "[!] 有 $n 个 Mach-O 无法重建签名（已去掉失效签名）：" >&2
+            sed 's/^/    /' "$tmp/signfail" >&2
+            case "$(uname -m)" in
+                arm64)
+                    # arm64 内核要求必须带有效签名，这种包在 Apple Silicon 上起不来
+                    echo "    arm64 必须有有效签名，这份包不能交出去" >&2
+                    failed=1
+                    ;;
+                *)
+                    # x86_64 的 dyld 不强制校验签名，Intel 机器上照样能起；但 Apple
+                    # Silicon 走 Rosetta 时不保证，所以仍然要吵。CI 上打个 annotation
+                    # ——否则这行埋在几千行日志里没人看见。
+                    echo "    x86_64 的 dyld 不强制校验签名，Intel 机器上能起（Rosetta 下不保证）" >&2
+                    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+                        echo "::warning::有 $n 个 Mach-O 无法重建签名（x86_64 已去掉失效签名，详见日志）"
+                    fi
+                    ;;
+            esac
+        elif [ -s "$tmp/signfail" ]; then
+            # 整包没签成、但每个 Mach-O 都验过了：多半是上游那个简版 Info.plist
+            # 让 bundle 模式被拒。不拦（mkmac.sh 会用自己的 plist 重建 .app 再签），
+            # 但把原话留下来。
+            echo "[i] 整包签名没成功（逐个 Mach-O 都已验签通过）：" >&2
+            sed 's/^/    /' "$tmp/signfail" >&2
+        fi
     fi
 fi
 
@@ -370,12 +443,16 @@ for f in "$dir"/*; do
 done
 
 if [ -s "$tmp/leak" ] || [ -s "$tmp/missing" ] || [ -s "$tmp/unresolved" ] || [ -s "$tmp/stuck" ] || [ "$failed" -ne 0 ]; then
-    echo "包内仍有指向包外的库引用（换台机器跑不起来）：" >&2
-    [ -s "$tmp/leak" ] && cat "$tmp/leak" >&2
-    [ -s "$tmp/missing" ] && cat "$tmp/missing" >&2
-    [ -s "$tmp/unresolved" ] && cat "$tmp/unresolved" >&2
-    [ -s "$tmp/stuck" ] && cat "$tmp/stuck" >&2
-    [ "$failed" -eq 0 ] || echo "  （上面有 install_name_tool / codesign 失败的项）" >&2
+    if [ -s "$tmp/leak" ] || [ -s "$tmp/missing" ] || [ -s "$tmp/unresolved" ] || [ -s "$tmp/stuck" ]; then
+        echo "包内仍有指向包外的库引用（换台机器跑不起来）：" >&2
+        [ -s "$tmp/leak" ] && cat "$tmp/leak" >&2
+        [ -s "$tmp/missing" ] && cat "$tmp/missing" >&2
+        [ -s "$tmp/unresolved" ] && cat "$tmp/unresolved" >&2
+        [ -s "$tmp/stuck" ] && cat "$tmp/stuck" >&2
+    fi
+    # 只有签名失败时不要再打「库引用」那顶帽子：签名问题上面已经说清楚了，
+    # 顶着错误的标题只会让人去查依赖表。
+    [ "$failed" -eq 0 ] || echo "以上失败项见上文（签名 / install_name_tool）" >&2
     exit 1
 fi
 

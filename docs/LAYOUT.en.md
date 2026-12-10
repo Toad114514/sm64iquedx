@@ -290,6 +290,15 @@ hard-coded name: it walks the real `otool -L` output, follows the bundled
 dylibs' own dependencies (`sdl2-compat` pulls `libSDL3.0.dylib`), and exits
 non-zero rather than produce a package that only runs where it was built.
 
+Signing is judged by "does it verify at the end", not by the return code of each
+`codesign` call: the bundle gets one `--deep` pass, then every Mach-O that
+`codesign --verify` still rejects is signed individually (retrying after clearing
+extended attributes and after stripping the stale signature blob). If nothing can
+be signed, that is fatal on `arm64` (the kernel refuses unsigned binaries) but
+only a warning on `x86_64` (dyld does not enforce it) — and the stale signature is
+removed either way, because a signature that no longer matches is worse than none
+at all (Gatekeeper reports such an app as damaged).
+
 ```sh
 sh tools/package.sh -f all
 sh tools/package.sh -f deb                      # .deb only
