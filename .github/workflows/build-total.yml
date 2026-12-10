@@ -2,22 +2,35 @@ name: Build
 
 # 一条流水线覆盖全部平台。
 #
-#   linux        ubuntu-22.04       x86_64 → deb / rpm / zip
-#   linux-arm    ubuntu-22.04-arm   aarch64 → deb / zip
-#   windows      windows-latest     x86_64 → setup.exe / zip
-#   macos        macos-latest       arm64 + x86_64 → dmg / zip
+#   linux        ubuntu-22.04       x86_64          → 编译
+#   linux-arm    ubuntu-22.04-arm   aarch64         → 编译
+#   windows      windows-latest     x86_64          → 编译
+#   macos        macos-latest       arm64 + x86_64  → 编译
 #   android      ubuntu-22.04       arm64-v8a / x86_64 → apk
 #
+# 编译完要不要出安装包，由 workflow_dispatch 的三个 package_* 开关决定
+# （push / PR 触发时输入不存在，默认全开）：
+#
+#   package_linux    x86_64 : .deb / .rpm / Arch .pkg.tar.zst / 便携 zip
+#                    aarch64: .deb / Arch .pkg.tar.zst / 便携 zip
+#   package_windows  Inno Setup 安装向导 setup.exe + 便携 zip
+#   package_macos    .dmg（内含 .app）+ 便携 zip
+#
+# 打包失败不算流程失败：哪个格式出错就发一条 warning 跳过它，别的格式照常出；
+# artifact 只上传真正产出来的文件，一个都没出来就跳过上传（也留一条 warning）。
+#
 # Arch 包（.pkg.tar.zst）由 linux job 里一个 archlinux 容器单独打：ubuntu 没有
-# makepkg，而 makepkg 又拒绝 root，所以只能在容器里建普通用户跑。
+# makepkg，而 makepkg 又拒绝 root，所以只能在容器里建普通用户跑。aarch64 用同
+# 一个容器的 arm64 版镜像 —— makepkg 的 CARCH 跟着宿主机走，包里的 arch 字段
+# 自然是 aarch64，不需要额外参数。
 #
 # 编译选项由 workflow_dispatch 的输入拼出（见下面 on / env）：
 #   上游        汉化版 | 原版
 #   前端入口    开启 | 关闭（关闭即不安装 sm64iquedx，主菜单没有"神游豪华版"入口）
 #   djui_modern 开启 | 关闭
-# push / PR 触发时三个输入不存在，走默认「汉化版 + 前端 + djui_modern」。
+# push / PR 触发时这些输入不存在，走默认「汉化版 + 前端 + djui_modern」。
 #
-# 每个 job 的固定形状：装依赖 → 装可选模块 → 装 sm64iquedx → 编译 → 打包 → 上传。
+# 每个 job 的固定形状：装依赖 → 装可选模块 → 装 sm64iquedx → 编译 → [打包] → [上传]。
 # 离线自测（tools/*.py、scripts 里那些）刻意不放进流水线：它们测的是仓库里的
 # 脚本，不是产物；要跑就在本机手动跑。
 on:
@@ -38,6 +51,18 @@ on:
         description: '应用 djui_modern 界面模块（仅汉化版上游）'
         type: boolean
         default: true
+      package_linux:
+        description: 'Linux 打包（deb / rpm / Arch pkg / 便携 zip）'
+        type: boolean
+        default: true
+      package_windows:
+        description: 'Windows 打包（Inno Setup 安装向导 + 便携 zip）'
+        type: boolean
+        default: true
+      package_macos:
+        description: 'macOS 打包（dmg + 便携 zip）'
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
@@ -54,8 +79,11 @@ env:
   IQDX_CHINESE: ${{ github.event.inputs.upstream || '汉化版' }}
   IQDX_FRONTEND: ${{ github.event.inputs.frontend || 'true' }}
   IQDX_DJUI: ${{ github.event.inputs.djui_modern || 'true' }}
-  # 产物名后缀：中文标识符在 artifact 名里难用，换成 cn/vanilla
-  IQDX_VARIANT: ${{ (github.event.inputs.upstream || '汉化版') == '汉化版' && 'cn' || 'vanilla' }}
+  # 打包开关。boolean 输入取消勾选时值就是字符串 'false'（不是空串），
+  # 所以 || 的兜底只在「输入不存在」（push / PR）时生效。
+  IQDX_PKG_LINUX: ${{ github.event.inputs.package_linux || 'true' }}
+  IQDX_PKG_WINDOWS: ${{ github.event.inputs.package_windows || 'true' }}
+  IQDX_PKG_MACOS: ${{ github.event.inputs.package_macos || 'true' }}
 
 jobs:
   # ── Linux x86_64 ────────────────────────────────────────────────────────────
@@ -99,6 +127,7 @@ jobs:
           fi
           echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
           echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+          echo "打包：linux=$IQDX_PKG_LINUX windows=$IQDX_PKG_WINDOWS macos=$IQDX_PKG_MACOS"
 
       # djui_modern 不用 `curl install.sh | bash`：那条路径靠 `git submodule add
       # -b <ref>`，而 -b 只认分支名，钉 commit 会直接失败。这里按 commit 克隆
@@ -126,14 +155,25 @@ jobs:
         working-directory: sm64coopdx
         run: make -j"$(nproc)"
 
+      # 每种格式各跑一遍：package.sh 自己是 set -e，串成一条命令会在第一个失败的
+      # 格式上整步停住，后面的格式明明能打也就都不打了。失败只记 warning ——
+      # 编译产物是好的，缺的是安装包。
       - name: 打包
-        working-directory: sm64coopdx
-        run: sh src/pc/sm64iquedx/tools/package.sh -f all
-
-      - name: 打包 Arch（ubuntu 没有 makepkg，进 archlinux 容器跑）
+        if: env.IQDX_PKG_LINUX == 'true'
         working-directory: sm64coopdx
         run: |
-          docker run --rm \
+          failed=""
+          for f in deb rpm zip; do
+            echo "── 打包 $f"
+            sh src/pc/sm64iquedx/tools/package.sh -f "$f" || failed="$failed $f"
+          done
+          [ -z "$failed" ] || echo "::warning::以下格式打包失败，已跳过（编译产物本身没问题）：$failed"
+
+      - name: 打包 Arch（ubuntu 没有 makepkg，进 archlinux 容器跑）
+        if: env.IQDX_PKG_LINUX == 'true'
+        working-directory: sm64coopdx
+        run: |
+          if ! docker run --rm \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/w" -w /w archlinux:latest bash -euc '
               # 新容器第一次用 pacman 必须先建 keyring，否则包签名校验直接失败
@@ -145,13 +185,33 @@ jobs:
               chown -R builder /w
               su builder -c "sh src/pc/sm64iquedx/tools/package.sh -f arch"
               chown -R "$HOST_UID:$HOST_GID" /w
-            '
+            '; then
+            echo "::warning::Arch 包打包失败（容器里 makepkg 出错），已跳过"
+          fi
+
+      # 上传只能捡真实存在的文件：上面几个格式各失败各的，这里统一看一眼还剩什么。
+      - name: 汇总产物
+        working-directory: sm64coopdx
+        run: |
+          files=$(ls -1 ./*.deb ./*.rpm ./*.pkg.tar.* ./*.zip 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
+            echo "本次产出："
+            printf '%s\n' "$files"
+          elif [ "$IQDX_PKG_LINUX" = 'true' ]; then
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "::warning::所有格式都打包失败，没有可上传的产物"
+          else
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "打包开关已关闭，不上传 artifact"
+          fi
 
       - name: 上传
+        if: env.IQDX_ARTIFACTS == 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-linux-x86_64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
-          if-no-files-found: error
+          name: sm64iquedx-linux-x86_64
+          if-no-files-found: warn
           retention-days: 14
           path: |
             sm64coopdx/*.deb
@@ -197,6 +257,7 @@ jobs:
           fi
           echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
           echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+          echo "打包：linux=$IQDX_PKG_LINUX windows=$IQDX_PKG_WINDOWS macos=$IQDX_PKG_MACOS"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
@@ -221,29 +282,78 @@ jobs:
         working-directory: sm64coopdx
         run: make -j"$(nproc)"
 
+      # aarch64 这轮不出 .rpm（arm 上用的是 deb / Arch 包），少一个失败面。
       - name: 打包
+        if: env.IQDX_PKG_LINUX == 'true'
         working-directory: sm64coopdx
-        run: sh src/pc/sm64iquedx/tools/package.sh -f all
+        run: |
+          failed=""
+          for f in deb zip; do
+            echo "── 打包 $f"
+            sh src/pc/sm64iquedx/tools/package.sh -f "$f" || failed="$failed $f"
+          done
+          [ -z "$failed" ] || echo "::warning::以下格式打包失败，已跳过（编译产物本身没问题）：$failed"
+
+      - name: 打包 Arch（arm64 镜像，makepkg 的 CARCH 就是 aarch64）
+        if: env.IQDX_PKG_LINUX == 'true'
+        working-directory: sm64coopdx
+        run: |
+          if ! docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/w" -w /w archlinux:latest bash -euc '
+              pacman-key --init >/dev/null
+              pacman-key --populate archlinux >/dev/null
+              pacman -Sy --noconfirm --needed base-devel zip >/dev/null
+              useradd -m builder
+              chown -R builder /w
+              su builder -c "sh src/pc/sm64iquedx/tools/package.sh -f arch"
+              chown -R "$HOST_UID:$HOST_GID" /w
+            '; then
+            echo "::warning::Arch 包打包失败（容器里 makepkg 出错），已跳过"
+          fi
 
       # aarch64 上上游把主程序叫 sm64coopdx.arm，package.sh 会改名；.deb 的
       # Architecture 字段只能是 arm64，写错了装不上，所以这里真断言一次。
+      # 没有 .deb 说明打包失败了 —— 那已经在上面发过 warning，这里不再变红。
       - name: 校验 .deb 架构
+        if: env.IQDX_PKG_LINUX == 'true'
         working-directory: sm64coopdx
         run: |
-          deb=$(ls -1 ./*.deb | head -n 1)
-          [ -n "$deb" ] || { echo "::error::没有产出 .deb"; exit 1; }
+          deb=$(ls -1 ./*.deb 2>/dev/null | head -n 1)
+          if [ -z "$deb" ]; then
+            echo "::warning::没有产出 .deb，跳过架构校验（打包失败见上面的警告）"
+            exit 0
+          fi
           arch=$(dpkg-deb -f "$deb" Architecture)
           echo "$deb → Architecture=$arch"
           [ "$arch" = "arm64" ] || { echo "::error::期望 arm64，实际 $arch"; exit 1; }
 
+      - name: 汇总产物
+        working-directory: sm64coopdx
+        run: |
+          files=$(ls -1 ./*.deb ./*.pkg.tar.* ./*.zip 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
+            echo "本次产出："
+            printf '%s\n' "$files"
+          elif [ "$IQDX_PKG_LINUX" = 'true' ]; then
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "::warning::所有格式都打包失败，没有可上传的产物"
+          else
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "打包开关已关闭，不上传 artifact"
+          fi
+
       - name: 上传
+        if: env.IQDX_ARTIFACTS == 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-linux-aarch64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
-          if-no-files-found: error
+          name: sm64iquedx-linux-aarch64
+          if-no-files-found: warn
           retention-days: 14
           path: |
             sm64coopdx/*.deb
+            sm64coopdx/*.pkg.tar.*
             sm64coopdx/*.zip
 
   # ── Windows x86_64 ──────────────────────────────────────────────────────────
@@ -288,6 +398,7 @@ jobs:
           fi
           echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
           echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+          echo "打包：linux=$IQDX_PKG_LINUX windows=$IQDX_PKG_WINDOWS macos=$IQDX_PKG_MACOS"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
@@ -312,23 +423,50 @@ jobs:
         working-directory: sm64coopdx
         run: make -j"$(nproc)"
 
-      # 这个 job 的默认 shell 是 msys2，choco 得单独用 pwsh 跑
+      # 这个 job 的默认 shell 是 msys2，choco 得单独用 pwsh 跑。
+      # 打包开关关掉时连装都不装（choco 本身也要几分钟）。
       - name: 安装 Inno Setup（打安装向导用）
+        if: env.IQDX_PKG_WINDOWS == 'true'
         shell: pwsh
         run: |
           choco install innosetup --no-progress -y
           # Inno Setup 6 的默认安装位置；choco 静默安装不会改它
           echo "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
 
-      - name: 打包（安装向导 + 便携 zip）
+      # 向导和 zip 各跑一次：Iscc 失败时 zip 照样要出（反过来也一样）
+      - name: 打包
+        if: env.IQDX_PKG_WINDOWS == 'true'
         working-directory: sm64coopdx
-        run: sh src/pc/sm64iquedx/tools/package.sh -f all
+        run: |
+          failed=""
+          for f in setup zip; do
+            echo "── 打包 $f"
+            sh src/pc/sm64iquedx/tools/package.sh -f "$f" || failed="$failed $f"
+          done
+          [ -z "$failed" ] || echo "::warning::以下格式打包失败，已跳过（编译产物本身没问题）：$failed"
+
+      - name: 汇总产物
+        working-directory: sm64coopdx
+        run: |
+          files=$(ls -1 ./*.exe ./*.zip 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
+            echo "本次产出："
+            printf '%s\n' "$files"
+          elif [ "$IQDX_PKG_WINDOWS" = 'true' ]; then
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "::warning::所有格式都打包失败，没有可上传的产物"
+          else
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "打包开关已关闭，不上传 artifact"
+          fi
 
       - name: 上传
+        if: env.IQDX_ARTIFACTS == 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-windows-x86_64-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
-          if-no-files-found: error
+          name: sm64iquedx-windows-x86_64
+          if-no-files-found: warn
           retention-days: 14
           path: |
             sm64coopdx/*.exe
@@ -382,6 +520,7 @@ jobs:
           fi
           echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
           echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+          echo "打包：linux=$IQDX_PKG_LINUX windows=$IQDX_PKG_WINDOWS macos=$IQDX_PKG_MACOS"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
@@ -409,15 +548,19 @@ jobs:
           PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
         run: gmake OSX_BUILD=1 -j"$(sysctl -n hw.ncpu)"
 
+      # 下面两步只为「能出可分发的包」服务，打包开关关掉时一起跳过。
+      #
       # 上游 Makefile 的 install_name_tool 按死版本号改写（libGLEW.2.2.0、opt/sdl2），
       # brew 一升级就漏。先由模块脚本按 otool 实况补齐（含随包 dylib 的递归依赖），
       # 再用下面的断言当外部 oracle 复核 —— 自己验自己等于没验。
       - name: 补齐 .app 的 dylib 依赖
+        if: env.IQDX_PKG_MACOS == 'true'
         working-directory: sm64coopdx
         run: sh src/pc/sm64iquedx/platform/darwin/fix_dylibs.sh build/us_pc/sm64coopdx.app
 
       # 链回 brew / 任意包外绝对路径意味着换台机器就跑不起来，这是产物级断言，留着
       - name: 检查 .app 自包含（不能链回 brew）
+        if: env.IQDX_PKG_MACOS == 'true'
         working-directory: sm64coopdx
         run: |
           app=build/us_pc/sm64coopdx.app/Contents/MacOS
@@ -444,17 +587,40 @@ jobs:
             echo "::warning::.app 签名校验没过（arm64 上可能起不来）"
           file "$app/sm64coopdx"
 
-      - name: 打包（dmg + 便携 zip）
+      # dmg（内含 .app）和便携 zip 各跑一次，一边失败不该带走另一边
+      - name: 打包
+        if: env.IQDX_PKG_MACOS == 'true'
         working-directory: sm64coopdx
         run: |
-          sh src/pc/sm64iquedx/tools/package.sh -f mac
-          sh src/pc/sm64iquedx/tools/package.sh -f zip
+          failed=""
+          for f in mac zip; do
+            echo "── 打包 $f"
+            sh src/pc/sm64iquedx/tools/package.sh -f "$f" || failed="$failed $f"
+          done
+          [ -z "$failed" ] || echo "::warning::以下格式打包失败，已跳过（编译产物本身没问题）：$failed"
+
+      - name: 汇总产物
+        working-directory: sm64coopdx
+        run: |
+          files=$(ls -1 ./*.dmg ./*.pkg ./*.zip 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
+            echo "本次产出："
+            printf '%s\n' "$files"
+          elif [ "$IQDX_PKG_MACOS" = 'true' ]; then
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "::warning::所有格式都打包失败，没有可上传的产物"
+          else
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "打包开关已关闭，不上传 artifact"
+          fi
 
       - name: 上传
+        if: env.IQDX_ARTIFACTS == 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-macos-${{ matrix.arch }}-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
-          if-no-files-found: error
+          name: sm64iquedx-macos-${{ matrix.arch }}
+          if-no-files-found: warn
           retention-days: 14
           path: |
             sm64coopdx/*.dmg
@@ -502,6 +668,7 @@ jobs:
           fi
           echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
           echo "上游=$IQDX_CHINESE ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+          echo "打包：linux=$IQDX_PKG_LINUX windows=$IQDX_PKG_WINDOWS macos=$IQDX_PKG_MACOS"
 
       - name: 安装 djui_modern
         if: env.IQDX_DJUI == 'true'
@@ -522,6 +689,8 @@ jobs:
           sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx --android \
             ${{ env.IQDX_DJUI == 'true' && '--djui_modern' || '' }}
 
+      # Android 的「打包」就是 APK 本身，所以没有单独的开关：Gradle 出不来 APK
+      # 就是编译失败，直接红。收 APK 这一步只可能找不到文件，记 warning。
       - name: 编译并打 APK
         working-directory: sm64coopdx
         run: |
@@ -541,12 +710,28 @@ jobs:
 
       - name: 收集 APK
         working-directory: sm64coopdx
-        run: sh src/pc/sm64iquedx/tools/package.sh -f no --apk
+        run: |
+          sh src/pc/sm64iquedx/tools/package.sh -f no --apk ||
+            echo "::warning::APK 收集失败，没有可上传的产物"
+
+      - name: 汇总产物
+        working-directory: sm64coopdx
+        run: |
+          files=$(ls -1 dist/*.apk 2>/dev/null || true)
+          if [ -n "$files" ]; then
+            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
+            echo "本次产出："
+            printf '%s\n' "$files"
+          else
+            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
+            echo "::warning::没有产出 APK，跳过上传"
+          fi
 
       - name: 上传
+        if: env.IQDX_ARTIFACTS == 'yes'
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-android-${{ env.IQDX_VARIANT }}-fe${{ env.IQDX_APPLY_FE }}-djui${{ env.IQDX_DJUI }}
-          if-no-files-found: error
+          name: sm64iquedx-android
+          if-no-files-found: warn
           retention-days: 14
           path: sm64coopdx/dist/*.apk

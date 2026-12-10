@@ -314,9 +314,20 @@ windows, macOS arm64+intel, android), all sharing the same shape:
    through `install.sh` — CI already has both checkouts, so the installer's
    clone/dependency half is dead weight there; only the patches are needed.
 5. Build.
-6. Package (the Linux Arch package runs inside an archlinux container, because
-   `makepkg` refuses to run as root).
+6. Package — whether to package at all is controlled by the `package_linux` /
+   `package_windows` / `package_macos` dispatch switches (absent on push / PR,
+   where they default to on). The Linux Arch package runs inside an archlinux
+   container, because `makepkg` refuses to run as root.
 7. Upload the artifact.
+
+Packaging runs **one format at a time**: if one format is missing its tool or the
+script errors out, it emits a `::warning::` and is skipped while the other
+formats still get produced, so the job does not go red (the build artefact is
+fine; what is missing is an installer). The upload step only looks at files that
+really exist and skips itself entirely when none were produced (with a warning).
+Artifact names no longer carry the old `-cn-fe…-djui…` suffix — the job name and
+the matrix already say that — so they are `sm64iquedx-linux-x86_64` /
+`-linux-aarch64` / `-windows-x86_64` / `-macos-<arch>` / `-android`.
 
 No offline self-tests run in CI: they test the repository, not the artefacts;
 run them locally. The only assertions kept are artefact-level ones: the aarch64
