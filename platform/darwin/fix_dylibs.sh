@@ -109,6 +109,15 @@ list_deps() {
         sed -e 's/^[[:space:]]*//' -e 's/ (compatibility version.*$//' -e '/^$/d'
 }
 
+# 随包 dylib 自己的 install name（LC_ID_DYLIB）。otool -L 会把它当成第一条
+# 「依赖」印出来，但它答的不是「我加载谁」而是「我是谁」：`-change` 改不动它，
+# 只能用 `-id`。不分开处理，就会永远报「改写后旧路径还在」（真机上踩过：
+# @rpath/discord_game_sdk.dylib → @executable_path/… 明明 rc=0，旧名字还在）。
+list_id() {
+    "$OTOOL" -D "$1" 2>/dev/null | tail -n +2 |
+        sed -e 's/^[[:space:]]*//' -e '/^$/d' | head -n 1
+}
+
 # LC_RPATH：cmd LC_RPATH / cmdsize N / path <...> (offset N)
 list_rpaths() {
     "$OTOOL" -l "$1" 2>/dev/null | awk '
@@ -126,6 +135,16 @@ enqueue() {
 
 mark_touched() {
     grep -Fqx -- "$1" "$touched" 2>/dev/null || printf '%s\n' "$1" >> "$touched"
+}
+
+# 调 install_name_tool（参数原样透传，最后一个参数是目标文件）。签名过的
+# 二进制有时会被拒改，先 codesign --remove-signature 再试一次；末尾统一重签。
+retool() {
+    "$INSTALL_NAME_TOOL" "$@" 2>"$tmp/err" && return 0
+    command -v codesign >/dev/null 2>&1 || return 1
+    for _a in "$@"; do _target=$_a; done
+    codesign --remove-signature "$_target" >/dev/null 2>&1 || return 1
+    "$INSTALL_NAME_TOOL" "$@" 2>"$tmp/err"
 }
 
 is_system() {
@@ -228,7 +247,34 @@ while [ -s "$todo" ]; do
     tail -n +2 "$todo" > "$tmp/todo.next"
     mv "$tmp/todo.next" "$todo"
 
+    # 先修它自己的 install name（LC_ID_DYLIB）：`otool -L` 会把 ID 当成第一条
+    # 「依赖」印出来，但 `-change` 只改 LC_LOAD_DYLIB、碰不到 ID，返回 0 却不生效
+    # ——真机上就是这样一路报「改写后旧路径还在」。改完重读一次依赖列表，ID 行
+    # 变成 @executable_path/<自己的名字>，后面按普通依赖走（存在即通过）。
+    #
+    # 用「文件自己的名字」而不是旧 ID 里的名字：包里可能有两份同样的库
+    # （discord_game_sdk.dylib 与 libdiscord_game_sdk.dylib 是同一个 SDK 的两个
+    # 拷贝，ID 都写着 @rpath/discord_game_sdk.dylib），各自改成自己的名字才不打架。
+    own=$(list_id "$f")
+    if [ -n "$own" ]; then
+        id_new="@executable_path/$(basename "$f")"
+        if [ "$own" != "$id_new" ]; then
+            if retool -id "$id_new" "$f"; then
+                echo "[i] 改 ID $(basename "$f")：$own → $id_new"
+                mark_touched "$f"
+                changed=$((changed + 1))
+            else
+                printf '  %s ← %s（改 ID 失败）\n' "$(basename "$f")" "$own" >> "$tmp/stuck"
+                sed -n '1,3p' "$tmp/err" >&2
+                failed=1
+            fi
+        fi
+    fi
+
+    # 无条件重读：改过 ID 的要拿新名字，没 ID 的（主程序）也必须有自己的一份，
+    # 否则 $tmp/deps 还是上一个文件的，会把别人的依赖按到这个文件头上。
     list_deps "$f" > "$tmp/deps"
+
     while IFS= read -r dep; do
         [ -n "$dep" ] || continue
 
@@ -260,7 +306,7 @@ while [ -s "$todo" ]; do
         if [ ! -f "$dir/$rel" ]; then
             cp -f "$src" "$dir/$rel"
             chmod u+w "$dir/$rel"
-            "$INSTALL_NAME_TOOL" -id "$new" "$dir/$rel" 2>/dev/null || true
+            retool -id "$new" "$dir/$rel" >/dev/null 2>&1 || true
             echo "[i] 收进 $rel  ← $src"
             bundled=$((bundled + 1))
             enqueue "$dir/$rel"
@@ -275,15 +321,7 @@ while [ -s "$todo" ]; do
                 echo "[!] 新路径比旧的更长（$dep → ${new}），若报 do not fit 需重链加 -headerpad_max_install_names" >&2
             fi
 
-            if "$INSTALL_NAME_TOOL" -change "$dep" "$new" "$f" 2>"$tmp/err"; then
-                :
-            elif command -v codesign >/dev/null 2>&1 &&
-                 codesign --remove-signature "$f" >/dev/null 2>&1 &&
-                 "$INSTALL_NAME_TOOL" -change "$dep" "$new" "$f" 2>"$tmp/err"; then
-                # arm64 上对「已签名」的二进制 install_name_tool 会拒绝改，
-                # 先去掉签名再试（末尾统一重签，去掉不影响成品）
-                :
-            else
+            if ! retool -change "$dep" "$new" "$f"; then
                 printf '  %s ← %s（改写失败）\n' "$(basename "$f")" "$dep" >> "$tmp/stuck"
                 sed -n '1,3p' "$tmp/err" >&2
                 failed=1

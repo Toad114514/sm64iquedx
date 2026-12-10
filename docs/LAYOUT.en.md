@@ -275,7 +275,12 @@ the `.app` (idempotent — the second run reports "0 new"). Both call
 `platform/darwin/fix_dylibs.sh`, which copies every dependency of the executable
 (and of the bundled dylibs, recursively) that still points at an absolute
 Homebrew path (`/opt/homebrew/opt/<formula>/lib/...`) into the same directory,
-rewrites it to `@executable_path/...` and re-signs the lot.
+rewrites it to `@executable_path/...` and re-signs the lot. Bundled dylibs also
+get their own install name (`LC_ID_DYLIB`) rewritten to `@executable_path/<own
+file name>`: `otool -L` prints that ID as if it were the first dependency, but
+`install_name_tool -change` only touches `LC_LOAD_DYLIB` and never the ID (while
+still returning 0), so skipping it leaves every dylib reporting "old path still
+there after the rewrite".
 Why: the upstream `Makefile` rewrites those paths with **hard-coded version
 numbers** (`libGLEW.2.2.0`, `opt/sdl2`), while a brew dylib records its own opt
 path as its install name — once glew moves to 2.3 and sdl2 becomes

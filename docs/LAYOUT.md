@@ -247,7 +247,10 @@ macOS 还多一道：`collect_dist` 收成品时补一次（`mkmac.sh` 会把摊
 之后再补一次（幂等，第二次报「新收进 0 个」）。两次都调
 `platform/darwin/fix_dylibs.sh`，把主程序和随包 dylib 里仍指向 Homebrew
 绝对路径的依赖（`/opt/homebrew/opt/<formula>/lib/...`）拷进同一目录并改写成
-`@executable_path/...`，再统一重签。
+`@executable_path/...`，再统一重签。随包 dylib 自己的 install name（`LC_ID_DYLIB`）
+也一并改成 `@executable_path/<它自己的文件名>`：`otool -L` 会把 ID 当成第一条
+「依赖」印出来，但 `install_name_tool -change` 只动 `LC_LOAD_DYLIB`、碰不到 ID
+（还照样退 0），漏了这一步就会一路报「改写后旧路径还在」。
 
 理由：上游 `Makefile` 里那几条 `install_name_tool` 是按 **死版本号** 改写的
 （`libGLEW.2.2.0`、`opt/sdl2`），而 brew 装出来的 dylib 记的是它自己的 opt
