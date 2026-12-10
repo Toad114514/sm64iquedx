@@ -63,6 +63,6 @@ case "$zipper" in
         ( cd "$dist" && bsdtar -a -cf "$out" . ) ;;
 esac
 
-[ -f "$out" ] || { echo "打包失败：没有生成 $out（打包器 $zipper）" >&2; exit 1; }
+[ -f "$out" ] || { echo "打包失败：没有生成 ${out}（打包器 ${zipper}）" >&2; exit 1; }
 
-echo "已生成 $out（$zipper）"
+echo "已生成 ${out}（${zipper}）"

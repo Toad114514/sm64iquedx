@@ -272,7 +272,7 @@ while [ -s "$todo" ]; do
             # 真塞不下会在下面 -change 报 "do not fit"，那时只能重链并加
             # -Wl,-headerpad_max_install_names。
             if [ ${#new} -gt ${#dep} ]; then
-                echo "[!] 新路径比旧的更长（$dep → $new），若报 do not fit 需重链加 -headerpad_max_install_names" >&2
+                echo "[!] 新路径比旧的更长（$dep → ${new}），若报 do not fit 需重链加 -headerpad_max_install_names" >&2
             fi
 
             if "$INSTALL_NAME_TOOL" -change "$dep" "$new" "$f" 2>"$tmp/err"; then

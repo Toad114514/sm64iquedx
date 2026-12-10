@@ -99,7 +99,7 @@ done
 
 case "$PKG" in
     no|auto|all|deb|rpm|arch|mac|setup|zip) ;;
-    *) echo "未知打包格式：$PKG（no|auto|all|deb|rpm|arch|mac|setup|zip）" >&2; exit 2 ;;
+    *) echo "未知打包格式：${PKG}（no|auto|all|deb|rpm|arch|mac|setup|zip）" >&2; exit 2 ;;
 esac
 
 # ── 小工具 ──────────────────────────────────────────────────────────────────
@@ -389,7 +389,7 @@ fi
 
 # 关键依赖装不上就别往下走：补丁能打，编译一定炸，报错会晚几十秒且难读
 for c in $ESSENTIAL; do
-    check_comp "$c" || die "缺少必需的 $c。请先手动安装，再用同样的参数重跑本脚本。"
+    check_comp "$c" || die "缺少必需的 ${c}。请先手动安装，再用同样的参数重跑本脚本。"
 done
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -425,7 +425,7 @@ clone_upstream() {
             if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
                 git -C "$dir" fetch -q --depth 1 origin "$ref" 2>/dev/null &&
                     git -C "$dir" checkout -q FETCH_HEAD ||
-                    die "切换失败：$ref（分支/标签/commit 是否存在？）"
+                    die "切换失败：${ref}（分支/标签/commit 是否存在？）"
             else
                 warn "$dir 不是 git 仓库，忽略 --ref"
             fi
@@ -437,7 +437,7 @@ clone_upstream() {
     if [ -n "$ref" ]; then
         info "git clone --depth 1 --branch $ref $url $dir"
         if git clone -q --depth 1 --branch "$ref" "$url" "$dir" 2>/dev/null; then
-            ok "已克隆（分支 $ref）"
+            ok "已克隆（分支 ${ref}）"
         else
             # --branch 不认裸 commit：先浅克隆默认分支，再取那个 sha
             warn "--branch $ref 不可用，改为浅克隆后取 $ref"
@@ -449,7 +449,7 @@ clone_upstream() {
         fi
     else
         info "git clone --depth 1 $url $dir"
-        git clone -q --depth 1 "$url" "$dir" || die "克隆失败：$url（网络或地址有误？可用 --repo 指定）"
+        git clone -q --depth 1 "$url" "$dir" || die "克隆失败：${url}（网络或地址有误？可用 --repo 指定）"
         ok "已克隆"
     fi
 }
@@ -543,7 +543,7 @@ fi
 
 if [ "$PKG" != "no" ]; then
     say ""
-    say "-- 打包（tools/package.sh -f $PKG）--"
+    say "-- 打包（tools/package.sh -f ${PKG}）--"
     if [ "$BUILD" = "0" ]; then
         warn "没有编译，多半没有构建产物；打包可能直接失败"
     fi

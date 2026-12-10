@@ -556,7 +556,16 @@ jobs:
       - name: 补齐 .app 的 dylib 依赖
         if: env.IQDX_PKG_MACOS == 'true'
         working-directory: sm64coopdx
-        run: sh src/pc/sm64iquedx/platform/darwin/fix_dylibs.sh build/us_pc/sm64coopdx.app
+        run: |
+          # pipefail：不然 `script | tee` 的退出码是 tee 的，脚本死了也看不出来
+          set -o pipefail
+          log=$(mktemp)
+          # 只认脚本收尾那行当「真的跑完了」的凭据。中途退出（set -u 撞上
+          # macOS 的 bash 3.2、工具缺失…）也可能让这一步看着是绿的。
+          sh src/pc/sm64iquedx/platform/darwin/fix_dylibs.sh \
+            build/us_pc/sm64coopdx.app 2>&1 | tee "$log"
+          grep -q "dylib 绑定完成" "$log" ||
+            { echo "::error::fix_dylibs.sh 没跑到收尾（中途退出或提前跳过）"; exit 1; }
 
       # 链回 brew / 任意包外绝对路径意味着换台机器就跑不起来，这是产物级断言，留着
       - name: 检查 .app 自包含（不能链回 brew）
@@ -575,7 +584,7 @@ jobs:
             otool -L "$f" | sed -n 's/^[[:space:]]*\(@executable_path\/[^ ]*\).*/\1/p' |
               while IFS= read -r dep; do
                 [ -f "$app/${dep#@executable_path/}" ] ||
-                  echo "$(basename "$f") → $dep（包内缺文件）" >> "$bad"
+                  echo "$(basename "$f") → ${dep}（包内缺文件）" >> "$bad"
               done
           done
           if [ -s "$bad" ]; then

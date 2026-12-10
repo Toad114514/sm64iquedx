@@ -80,7 +80,7 @@ done
 # 格式先校验：否则会白收集一遍 dist 才报错
 case "$FORMAT" in
     auto|all|deb|rpm|arch|mac|setup|zip|no) ;;
-    *) die "未知格式：$FORMAT（auto|all|deb|rpm|arch|mac|setup|zip|no）" ;;
+    *) die "未知格式：${FORMAT}（auto|all|deb|rpm|arch|mac|setup|zip|no）" ;;
 esac
 
 # 默认源码树：模块通常装在 <树>/src/pc/sm64iquedx，向内最多找三层兜底
@@ -142,7 +142,7 @@ collect_dist() {
     # 把两个目录摊平合并进 dist/，既自包含又能再打成 .app。
     src=""
     if [ -d "$BUILD/sm64coopdx.app/Contents/MacOS" ]; then
-        step "收集成品到 $DIST（从 sm64coopdx.app 摊平）"
+        step "收集成品到 ${DIST}（从 sm64coopdx.app 摊平）"
         src="$BUILD/sm64coopdx.app/Contents/MacOS"
     else
         step "收集成品到 $DIST"

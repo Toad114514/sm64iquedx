@@ -21,7 +21,7 @@
 #    sh tools/preflight.sh --tree /path/to/tree   # 改验一棵现成的树（跳过 clone）
 #    sh tools/preflight.sh --keep                 # 保留克隆出来的树，便于排错
 #
-#  临时目录：默认 $PREFLIGHT_TMP，其次 $TMPDIR，再次 /var/tmp。
+#  临时目录：默认 ${PREFLIGHT_TMP}，其次 ${TMPDIR}，再次 /var/tmp。
 #  （不要用 /tmp：某些环境里它是几十 MB 的 tmpfs，装不下一棵树。）
 
 set -eu
@@ -209,18 +209,18 @@ run_one() {   # $1=目标名
     if [ -n "$TREE" ]; then
         tree="$base"
         say ""
-        say "== $name（$plat）@ 指定目录 $tree =="
+        say "== ${name}（${plat}）@ 指定目录 $tree =="
     else
         repo=$(target_repo "$name") || die "upstream.txt 里没有目标 $name 的仓库键"
         commit=$(target_commit "$name") || die "upstream.txt 里没有目标 $name 的 commit 键"
         [ -n "$repo" ] && [ -n "$commit" ] || die "目标 $name 的仓库/commit 为空"
         tree="$work/$name"
         say ""
-        say "== $name（$plat）@ $(printf '%s' "$commit" | cut -c1-12) =="
+        say "== ${name}（${plat}）@ $(printf '%s' "$commit" | cut -c1-12) =="
         info_repo=$(printf '%s' "$repo" | sed 's#^https://##; s#^http://##')
         say "  $info_repo"
         if ! fetch_tree "$repo" "$commit" "$tree"; then
-            err "$name：取不到 upstream.txt 钉的 commit（$(printf '%s' "$commit" | cut -c1-12)）"
+            err "${name}：取不到 upstream.txt 钉的 commit（$(printf '%s' "$commit" | cut -c1-12)）"
             say "  · 上游可能 force-push 过，或仓库已私有/改名；"
             say "  · 先用 git ls-remote <仓库> 看默认分支，再决定是更新 upstream.txt"
             say "    还是用 --tree 指向自己准备好的树。"
@@ -229,7 +229,7 @@ run_one() {   # $1=目标名
 
         head=$(checked_out "$tree")
         if [ "$head" != "$commit" ]; then
-            err "$name：检出的是 $head，不是 upstream.txt 钉的 $commit"
+            err "${name}：检出的是 ${head}，不是 upstream.txt 钉的 $commit"
             return 1
         fi
         say "  实际基线: $(printf '%s' "$head" | cut -c1-12)"
@@ -252,11 +252,11 @@ run_one() {   # $1=目标名
         got=$(sed -n 's/.*已改动: \([0-9][0-9]*\).*/\1/p' "$out_log" | tail -1)
         [ -n "$got" ] || got=0
         if [ "$got" != "$want" ]; then
-            err "$name：只检查了 $got 个补丁，应为 $want 个（有补丁被静默跳过？）"
-            say "  （完整日志：$out_log）"
+            err "${name}：只检查了 $got 个补丁，应为 $want 个（有补丁被静默跳过？）"
+            say "  （完整日志：${out_log}）"
             return 1
         fi
-        ok "$name：$got/$want 个补丁精确命中（未使用 fuzz）"
+        ok "${name}：$got/$want 个补丁精确命中（未使用 fuzz）"
         return 0
     fi
 
@@ -264,21 +264,33 @@ run_one() {   # $1=目标名
     lax_log="$logs/$name.install.lax.log"
     if sh "$tree/src/pc/sm64iquedx/tools/patch.sh" --root "$tree" \
             --dry-run $extra >"$lax_log" 2>&1; then
-        err "$name：有补丁已经不是精确匹配了（靠 patch 的 fuzz 才装得上）"
+        err "${name}：有补丁已经不是精确匹配了（靠 patch 的 fuzz 才装得上）"
         grep -F '应用失败' "$out_log" | sed 's/^/    /' || true
         say "  这些补丁的上下文与上游 pin 的版本已经不同，fuzz 只是把它们按邻近行塞进去。"
     else
-        err "$name：补丁装不进去（连 fuzz 也救不了）"
+        err "${name}：补丁装不进去（连 fuzz 也救不了）"
         grep -E '\[错误\]|\[警告\]|应用失败|没能应用' "$lax_log" | sed 's/^/    /' || true
     fi
-    say "  （日志：$out_log / $lax_log）"
+    say "  （日志：$out_log / ${lax_log}）"
     return 1
+}
+
+# ── 静态检查：$var 后面不能直接跟中文 ────────────────────────────────────────
+# 见 tools/check_shell_braces.py：macOS 的 bash 3.2 按字节判标识符，`"$new）"`
+# 会被读成变量 `new\xef`，set -u 当场退出；同样的行在 Linux 上一点问题都没有，
+# 所以只能静态拦。几毫秒的事，挡掉的是一类「只有 macOS job 才炸」的错。
+static_checks() {
+    [ -f "$here/tools/check_shell_braces.py" ] || return 0
+    command -v python3 >/dev/null 2>&1 ||
+        { warn "没有 python3，跳过 \$var 花括号检查"; return 0; }
+    python3 "$here/tools/check_shell_braces.py" "$here"
 }
 
 # ── 主流程 ──────────────────────────────────────────────────────────────────
 say "== sm64iquedx 补丁预检 =="
 say "模块: $here"
 say "目标: $TARGETS"
+static_checks || die "静态检查没过，先按上面的提示改（与补丁兼容性无关）"
 
 failed=""
 for t in $(printf '%s' "$TARGETS" | tr ',' ' '); do
