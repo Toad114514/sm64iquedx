@@ -9,7 +9,12 @@
 <img src="./screenshot/title.png" width="800"/>   
 
 
-![sm64coopdx](https://img.shields.io/badge/sm64coopdx-v1.5.1-1f6febe)
+<img alt="sm64coopdx" src="https://img.shields.io/badge/sm64coopdx-v1.5.1-1f6febe">
+<img alt="ique" src="https://img.shields.io/badge/iQue_Rom-Support-yellow">
+<img alt="Desktop" src="https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-0078d4">
+<img alt="Static Badge" src="https://img.shields.io/badge/Support-Android-blue">
+<img alt="GitHub Repo stars" src="https://img.shields.io/github/stars/toad114514/sm64iquedx">
+<img alt="GitHub forks" src="https://img.shields.io/github/forks/toad114514/sm64iquedx">
 
 </div>
 
