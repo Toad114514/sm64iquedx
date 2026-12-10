@@ -236,11 +236,15 @@ sh install.sh --dry-run                      # 只打印计划；树已存在时
    `sm64coopdx`（启动器和打包脚本都按这个名字找）。
 2. 按 `-f` 调 `platform/<平台>/mk*.sh`：`deb` / `rpm` / `arch` / `mac` /
    `setup`（仅 Windows，需要 `ISCC.exe`）/ `zip`。`all` 是「本机能打几种打
-   几种」，缺工具只警告；`auto` 按发行版挑一种。
+   几种」，缺工具只警告；`auto` 按发行版挑一种。`zip` 在 macOS 上不是摊平目录，
+   而是「把 `.app` 打成 zip」（`mkmac.sh --zip`，用 `ditto --keepParent`，解压
+   出来就是 `SM64CoopDeluxe.app` 这一层）；mac 上双击即开的单位是 bundle，摊平
+   目录会丢掉 `Info.plist`、图标和签名，Gatekeeper 也不认。其它平台仍照旧是
+   解压即玩的摊平 zip。
 
-macOS 还多一道，而且跑两次：`collect_dist` 收成品时一次（便携 zip 那份摊平
-目录不走 `mkmac.sh`，不补的话它自己就是坏包），`mkmac.sh` 建好 `.app` 之后
-再一次（幂等，第二次报「新收进 0 个」）。两次都调
+macOS 还多一道：`collect_dist` 收成品时补一次（`mkmac.sh` 会把摊平目录原样拷
+进 `Contents/MacOS`，先补好，拷进 bundle 的就是干净的），`mkmac.sh` 建好 `.app`
+之后再补一次（幂等，第二次报「新收进 0 个」）。两次都调
 `platform/darwin/fix_dylibs.sh`，把主程序和随包 dylib 里仍指向 Homebrew
 绝对路径的依赖（`/opt/homebrew/opt/<formula>/lib/...`）拷进同一目录并改写成
 `@executable_path/...`，再统一重签。

@@ -16,6 +16,10 @@
 #
 # 文件清单照抄上游 CI 的发布包，不能整目录打包：build/us_pc 里还有一大堆
 # .o / assets 中间产物。
+#
+# `-f zip` 在 macOS 上不是「摊平目录的 zip」，而是把 `.app` 打成 zip：mac 上
+# 双击即玩的单位是 bundle，摊平目录在那里只是一堆认不出的文件（丢了 Info.plist、
+# 图标、签名与 Gatekeeper 那套语义）。其它平台仍然是解压即玩的摊平 zip。
 
 set -eu
 
@@ -60,6 +64,7 @@ while [ $# -gt 0 ]; do
 用法: sh tools/package.sh [选项]
 
   -f, --format <格式>   auto|all|deb|rpm|arch|mac|setup|zip|no（默认 auto）
+                        （zip：macOS 上是 .app 的 zip，其它平台是摊平目录 zip）
       --root <目录>     sm64coopdx 源码树（默认从模块位置向上找）
       --build <目录>    构建目录（默认 <源码树>/build/us_pc，找不到试 build-*/us_pc）
       --dist <目录>     成品目录（默认 <源码树>/dist）
@@ -180,9 +185,10 @@ collect_dist() {
         info "主程序 sm64coopdx.arm → sm64coopdx（aarch64 上游命名）"
     fi
 
-    # macOS：成品目录（尤其便携 zip 那份摊平目录，它不走 mkmac.sh）同样要自包含。
-    # 上游 Makefile 的 install_name_tool 按死版本号改写，brew 一升级就漏，这里
-    # 按 otool 的实际结果补齐。mkmac.sh 建 .app 时还会再跑一遍（幂等）。
+    # macOS：mkmac.sh 会把这个摊平目录原样拷进 .app 的 Contents/MacOS，所以在
+    # 这里补一遍，拷进 bundle 的就是干净的；mkmac.sh 建好 .app 之后还会再跑一遍
+    # （幂等，第二次报「新收进 0 个」）。上游 Makefile 的 install_name_tool 按死
+    # 版本号改写，brew 一升级就漏，这里按 otool 的实际结果补齐。
     if [ "$(uname -s)" = Darwin ] && [ -f "$module/platform/darwin/fix_dylibs.sh" ]; then
         sh "$module/platform/darwin/fix_dylibs.sh" "$DIST" ||
             die "dylib 绑定失败：$DIST 里仍有指向包外的库引用"
@@ -259,8 +265,17 @@ do_package() {
             run_pkg sh "$module/platform/windows/mkexe.sh" "$DIST" "$VERSION"
             ;;
         zip)
-            step "打包便携 zip"
-            run_pkg sh "$module/platform/portable/mkzip.sh" "$DIST" "$VERSION"
+            # macOS 的「便携包」是一个 .app：bundle 才是双击即开的单位，摊平
+            # 目录在那里只是一堆文件（没有 Info.plist / 图标 / 签名，Gatekeeper
+            # 也不认）。mkmac.sh --zip 用 ditto --keepParent，解压出来就是
+            # SM64CoopDeluxe.app 这一层，拖进「应用程序」即可。
+            if [ "$(uname -s)" = Darwin ]; then
+                step "打包 .app 的 zip"
+                run_pkg sh "$module/platform/darwin/mkmac.sh" "$DIST" "$VERSION" --zip
+            else
+                step "打包便携 zip"
+                run_pkg sh "$module/platform/portable/mkzip.sh" "$DIST" "$VERSION"
+            fi
             ;;
         other)
             step "其他发行版"
@@ -279,7 +294,9 @@ do_package() {
 package_all() {
     case "$(uname -s)" in
         Darwin)
-            do_package mac
+            # dmg 出不来（没有 hdiutil / hdiutil 报错）不该把后面的 zip 一起带走：
+            # 文档里 `all` 的语义就是「本机能打几种打几种，缺工具只警告」。
+            do_package mac || warn "dmg 打包失败，跳过（.app 的 zip 仍会尝试）"
             ;;
         MINGW*|MSYS*|CYGWIN*)
             if sh "$module/platform/windows/mkexe.sh" --check >/dev/null 2>&1; then
@@ -294,7 +311,8 @@ package_all() {
             if command -v makepkg  >/dev/null 2>&1; then do_package arch; else warn "没有 makepkg，跳过 Arch 包"; fi
             ;;
     esac
-    if command -v zip >/dev/null 2>&1; then
+    # macOS 那份 zip 由 mkmac.sh 出，优先用 ditto，不依赖 zip 命令
+    if [ "$(uname -s)" = Darwin ] || command -v zip >/dev/null 2>&1; then
         do_package zip
     else
         warn "没有 zip，跳过便携压缩包"

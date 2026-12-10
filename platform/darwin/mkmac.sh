@@ -183,15 +183,25 @@ case "$mode" in
     zip)
         zipout=$out_root/sm64coopdx-iquedx_${version}_macos-${arch}.zip
         rm -f "$zipout"
-        # ditto 能保留 macOS 的资源分支与权限；没有就退到普通 zip
+        # 要的是「解压出一层 .app」，不是摊平目录：所以一律带 parent 打包。
+        # ditto 能保留 macOS 的资源分支、扩展属性与权限（最稳）；没有就用
+        # zip -qry；再没有退 7z / bsdtar（Linux 上交叉打包时往往只有这些）。
+        # 后两者丢 resource fork，但这个 .app 里本来就没有 —— 结构不受影响。
         if command -v ditto >/dev/null 2>&1; then
             ditto -c -k --sequesterRsrc --keepParent "$app" "$zipout"
         elif command -v zip >/dev/null 2>&1; then
             ( cd "$out_root" && zip -qry "$zipout" "$(basename "$app")" )
+        elif command -v 7z >/dev/null 2>&1; then
+            ( cd "$out_root" && 7z a -tzip -mx=9 -bso0 -bsp0 "$zipout" "$(basename "$app")" >/dev/null )
+        elif command -v 7za >/dev/null 2>&1; then
+            ( cd "$out_root" && 7za a -tzip -mx=9 -bso0 -bsp0 "$zipout" "$(basename "$app")" >/dev/null )
+        elif command -v bsdtar >/dev/null 2>&1; then
+            ( cd "$out_root" && bsdtar -a -cf "$zipout" "$(basename "$app")" )
         else
-            echo "没有 ditto / zip，无法生成 .zip" >&2
+            echo "没有 ditto / zip / 7z / bsdtar，无法生成 .zip" >&2
             exit 1
         fi
+        [ -f "$zipout" ] || { echo "打包失败：没有生成 $zipout" >&2; exit 1; }
         echo "已生成 $zipout"
         ;;
     pkg)

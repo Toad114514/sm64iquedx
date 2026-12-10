@@ -261,11 +261,16 @@ just calls it (and only builds first when you asked for a build).
 2. Call `platform/<platform>/mk*.sh` according to `-f`: `deb` / `rpm` / `arch` /
    `mac` / `setup` (Windows only, needs `ISCC.exe`) / `zip`. `all` means "every
    format this host can produce", missing tools only warn; `auto` picks one from
-   the distribution.
+   the distribution. On macOS `zip` is not the flat directory — it is "pack the
+   `.app` into a zip" (`mkmac.sh --zip`, i.e. `ditto --keepParent`, so unzipping
+   gives you `SM64CoopDeluxe.app` itself). The unit people double-click on a Mac
+   is a bundle; a flat directory loses `Info.plist`, the icon and the signature,
+   and Gatekeeper will not treat it as an app. Other platforms keep the
+   unzip-and-play flat zip.
 
-On macOS there is one extra step, run twice: once when `collect_dist` gathers
-the artefacts (the portable zip ships that flat directory and never goes through
-`mkmac.sh`, so it would be broken on its own), once after `mkmac.sh` has built
+On macOS there is one extra step: once when `collect_dist` gathers the artefacts
+(`mkmac.sh` copies that flat directory verbatim into `Contents/MacOS`, so fixing
+it here means the bundle starts out clean), once after `mkmac.sh` has built
 the `.app` (idempotent — the second run reports "0 new"). Both call
 `platform/darwin/fix_dylibs.sh`, which copies every dependency of the executable
 (and of the bundled dylibs, recursively) that still points at an absolute

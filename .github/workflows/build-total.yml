@@ -14,7 +14,7 @@ name: Build
 #   package_linux    x86_64 : .deb / .rpm / Arch .pkg.tar.zst / 便携 zip
 #                    aarch64: .deb / Arch .pkg.tar.zst / 便携 zip
 #   package_windows  Inno Setup 安装向导 setup.exe + 便携 zip
-#   package_macos    .dmg（内含 .app）+ 便携 zip
+#   package_macos    .dmg（内含 .app）+ .app 的 zip
 #
 # 打包失败不算流程失败：哪个格式出错就发一条 warning 跳过它，别的格式照常出；
 # artifact 只上传真正产出来的文件，一个都没出来就跳过上传（也留一条 warning）。
@@ -60,7 +60,7 @@ on:
         type: boolean
         default: true
       package_macos:
-        description: 'macOS 打包（dmg + 便携 zip）'
+        description: 'macOS 打包（dmg + .app 的 zip）'
         type: boolean
         default: true
   push:
@@ -587,7 +587,8 @@ jobs:
             echo "::warning::.app 签名校验没过（arm64 上可能起不来）"
           file "$app/sm64coopdx"
 
-      # dmg（内含 .app）和便携 zip 各跑一次，一边失败不该带走另一边
+      # dmg（内含 .app）和 .app 的 zip 各跑一次，一边失败不该带走另一边
+      # （zip 走 `package.sh -f zip`，在 macOS 上它会调 mkmac.sh --zip）
       - name: 打包
         if: env.IQDX_PKG_MACOS == 'true'
         working-directory: sm64coopdx

@@ -103,7 +103,8 @@ and the Chinese upstream is then **required**. The patch script also has `--dry-
 see `sh src/pc/sm64iquedx/tools/patch.sh --help`.
 
 To produce installers (`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` /
-portable zip), run this after building (`install.sh -p` calls it for you):
+zip — on macOS that zip contains the `.app` bundle, elsewhere it is the flat
+directory), run this after building (`install.sh -p` calls it for you):
 
 ```bash
 sh src/pc/sm64iquedx/tools/package.sh -f all    # every format this machine can build
