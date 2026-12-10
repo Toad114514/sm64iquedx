@@ -1,0 +1,36 @@
+# 自动生成，请勿手工编辑（由 tools/make_patches.py 产出）。
+# 格式: <补丁文件>|<目标文件>|<已应用标记>|<适用平台 desktop|android|any>|<模式 normal|djui_modern>
+# 「标记」出现于目标文件 ⇒ 该补丁已经应用过；安装脚本据此保证幂等。
+# 模式 djui_modern 的补丁只用于装过 djui_modern 的目标树，替代同名的普通补丁。
+01-Makefile.patch|Makefile|# iQue (Chinese) text pack module|desktop|normal
+01-Makefile.djui_modern.patch|Makefile|# iQue (Chinese) text pack module|desktop|djui_modern
+01-Makefile.android.patch|Makefile|# iQue (Chinese) text pack module|android|normal
+01-Makefile.android.djui_modern.patch|Makefile|# iQue (Chinese) text pack module|android|djui_modern
+02-pc_main.c.patch|src/pc/pc_main.c|#include "pc/djui/djui_panel_confirm.h"|desktop|normal
+02-pc_main.c.android.patch|src/pc/pc_main.c|#include "pc/djui/djui_panel_confirm.h"|android|normal
+03-rom_assets.c.patch|src/pc/rom_assets.c|#include "pc/configfile.h"|any|normal
+04-level_update.c.patch|src/game/level_update.c|#include "segment2.h"|any|normal
+05-segment2.h.patch|src/game/segment2.h|#include <stdbool.h>|any|normal
+06-define_courses.inc.c.patch|text/define_courses.inc.c|// Course-name table.|any|normal
+07-define_text.inc.c.patch|text/define_text.inc.c|// Simplified-Chinese (iQue) text pack.|any|normal
+08-dialog_table.c.patch|src/pc/dialog_table.c|#include <string.h>|any|normal
+09-dialog_table.h.patch|src/pc/dialog_table.h|// The one and only table. Lua reads and writes it (smlua_text_utils_*), and|any|normal
+10-ingame_menu.h.patch|src/game/ingame_menu.h|// CN-aware course / act (star) name lookups.|any|normal
+11-ingame_menu.c.patch|src/game/ingame_menu.c|// CN-aware course/act name lookups. Declared in ingame_menu.h (star_select.c|any|normal
+12-level_info.c.patch|src/game/level_info.c|// iQue (Chinese) text pack hooks.|any|normal
+13-level_info.h.patch|src/game/level_info.h|Convert one single-byte font code to the text it stands for, NUL-terminated.|any|normal
+14-print.c.patch|src/game/print.c|// iQue (Chinese) text pack hooks.|any|normal
+15-area.c.patch|src/game/area.c|#include "segment2.h"|any|normal
+16-file_select.c.patch|src/menu/file_select.c|// iQue (Chinese) text pack hooks.|any|normal
+17-ingame_text.h.patch|src/menu/ingame_text.h|// types.h 先于 segment2.h：后者的 Texture 声明依赖前者。|any|normal
+18-star_select.c.patch|src/menu/star_select.c|// iQue (Chinese) text pack hooks.|any|normal
+19-intro_geo.h.patch|src/menu/intro_geo.h|// Baked iQue title-intro geometry (src/pc/sm64iquedx/src/sm64iquedx_intro_data.c). The wordmark and|any|normal
+20-intro_geo.c.patch|src/menu/intro_geo.c|// iQue replaced the wordmark mesh outright: the CN vertex block ends at|any|normal
+21-djui_hud_utils.c.patch|src/pc/djui/djui_hud_utils.c|// iQue (Chinese) text pack hooks.|any|normal
+21-djui_hud_utils.c.djui_modern.patch|src/pc/djui/djui_hud_utils.c|// iQue (Chinese) text pack hooks.|any|djui_modern
+22-smlua_misc_utils.c.patch|src/pc/lua/utils/smlua_misc_utils.c|// The iQue layout offset is *not* applied here: djui_hud_render_texture()|desktop|normal
+22-smlua_misc_utils.c.android.patch|src/pc/lua/utils/smlua_misc_utils.c|// The iQue layout offset is *not* applied here: djui_hud_render_texture()|android|normal
+23-smlua_text_utils.c.patch|src/pc/lua/utils/smlua_text_utils.c|#include <stdio.h>|any|normal
+24-djui_panel_misc.c.patch|src/pc/djui/djui_panel_misc.c|#include "game/segment2.h"|any|normal
+25-Android.mk.android.patch|Android.mk|src/pc/sm64iquedx|android|normal
+25-Android.mk.android.djui_modern.patch|Android.mk|# iQue (Chinese) text pack module|android|djui_modern

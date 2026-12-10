@@ -20,7 +20,12 @@ if [ "${1:-}" = "--print" ]; then
     shift
 fi
 
-dist=${1:-$repo/dist}
+# 产物落点与默认成品目录。模块化之后本脚本住在 <源码树>/src/pc/sm64iquedx/
+# 里，`$repo` 指的是模块目录而不是源码树，所以由 tools/package.sh 用
+# IQDX_OUT_ROOT 指到源码树根；单独跑（脚本就在树里的 platform/）时不设，
+# 行为与以前完全一致。
+out_root=${IQDX_OUT_ROOT:-$repo}
+dist=${1:-$out_root/dist}
 version=${2:-1.5.1}
 
 # Debian 的架构命名：有 dpkg 就问它，没有就按 uname 映射。
@@ -67,7 +72,10 @@ mkdir -p "$pkg/DEBIAN" "$pkg/opt/sm64coopdx-iquedx" \
          "$pkg/usr/share/applications" \
          "$pkg/usr/share/icons/hicolor/256x256/apps"
 
-cp -a "$dist/." "$pkg/opt/sm64coopdx-iquedx/"
+# cp -a 要保留时间戳，overlayfs / 网络盘上会因 utime 失败退 1（配 set -e 直接
+# 打断打包，看起来像「打包脚本坏了」）。时间戳对包内容没意义，退一步纯拷贝。
+cp -a "$dist/." "$pkg/opt/sm64coopdx-iquedx/" ||
+    cp -R "$dist/." "$pkg/opt/sm64coopdx-iquedx/"
 gen_control > "$pkg/DEBIAN/control"
 chmod 644 "$pkg/DEBIAN/control"
 
@@ -79,7 +87,7 @@ chmod 644 "$pkg/usr/share/applications/sm64coopdx-iquedx.desktop"
 install -m 644 "$repo/platform/freedesktop/sm64coopdx-iquedx.png" \
     "$pkg/usr/share/icons/hicolor/256x256/apps/sm64coopdx-iquedx.png"
 
-out=$repo/sm64coopdx-iquedx_${version}_${arch}.deb
+out=$out_root/sm64coopdx-iquedx_${version}_${arch}.deb
 echo "架构：${arch}　成品目录：${dist}　输出：${out}"
 # --root-owner-group 是 dpkg 1.19 才有的；老一点的 dpkg-deb 不认这个参数，
 # 会直接退 2（看着像「打包脚本坏了」）。有就用，没有就退到普通 --build。

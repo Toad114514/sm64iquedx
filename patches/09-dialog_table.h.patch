@@ -1,0 +1,37 @@
+diff --git a/src/pc/dialog_table.h b/src/pc/dialog_table.h
+--- a/src/pc/dialog_table.h
++++ b/src/pc/dialog_table.h
+@@ -10,7 +10,33 @@ typedef struct GrowingArray DialogTable;
+ 
+ void dialog_table_init(void);
+ struct DialogEntry* dialog_table_alloc(s32 *dialogId);
++
++// The one and only table. Lua reads and writes it (smlua_text_utils_*), and
++// the renderer draws it -- there is no second copy of the dialog data, so a
++// mod's replacement and the Chinese pack can no longer disagree about which
++// text belongs to an id.
++//
++// What the pack changes is where `str` points: sm64iquedx_dialog_table_apply(true)
++// points the untouched entries at the UTF-8 strings converted out of the 神游
++// cartridge, apply_cn(false) points them back at the ROM's own text -- replaced
++// entries included, which therefore read as the game's own text again.
+ struct DialogEntry* dialog_table_get(s32 dialogId);
++
++// Install (or remove) the Chinese text. Idempotent; entries whose dialog id the
++// cartridge does not cover keep their vanilla string. An entry with `replaced`
++// set keeps the mod's text while the pack is on, and goes back to the game's own
++// string for that dialog while it is off -- the same string a vanilla entry
++// gets, so a Chinese mod dialog never reaches the single-byte renderer.
++//
++// Called when a level is loaded and whenever a settings checkbox flips --
++// see sm64iquedx_features_commit() in the module.
++void sm64iquedx_dialog_table_apply(bool on);
++
++// Drops the bookkeeping for one entry. The Lua text layer calls this right
++// before it replaces or restores a dialog, because from then on the string in
++// the entry is not one this file allocated.
++void sm64iquedx_dialog_forget(u32 dialogId);
++
+ void dialog_table_reset(void);
+ void dialog_table_shutdown(void);
+ 

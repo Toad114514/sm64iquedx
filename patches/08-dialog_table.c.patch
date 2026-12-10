@@ -1,0 +1,262 @@
+diff --git a/src/pc/dialog_table.c b/src/pc/dialog_table.c
+--- a/src/pc/dialog_table.c
++++ b/src/pc/dialog_table.c
+@@ -8,27 +8,74 @@
+ #include "game/level_info.h"
+ #include "pc/platform.h"
+ #include <stdlib.h>
++#include <string.h>
++
++// One dialog table.
++//
++// The table holds the game's dialog entries: text, page height, box geometry,
++// and a `text` field that is the human-readable copy Lua sees. A mod's
++// replacement lives here (smlua_replace_dialog / dialog_set), and the renderer
++// draws from here -- there is no second table for the Chinese pack any more.
++//
++// Switching the pack on does not copy anything: it just repoints `str` at the
++// UTF-8 strings converted out of the 神游 cartridge (sm64iquedx_rom_dialog_str), and
++// switching it off repoints them back at the ROM. That is the whole mechanism,
++// which is why a mod's English replacement and the pack's Chinese strings can
++// coexist in one table without either one inheriting the other's geometry.
++//
++// Two rules keep the state honest:
++//   * an entry with `replaced` set is never touched by sm64iquedx_dialog_table_apply(),
++//     so whatever a mod wrote stays exactly as written (including mixed
++//     Chinese/English, which the UTF-8 renderer handles natively);
++//   * `linesPerBox` comes from the cartridge while the Chinese string is
++//     installed, because the line breaks in that string were authored for it.
++//     Every other geometry field stays vanilla: one box, one layout, no
++//     "English text with Chinese spacing".
+ 
+ DialogTable *gDialogTable = NULL;
+ 
+-void dialog_table_init(void) {
+-    gDialogTable = growing_array_init(gDialogTable, 256, malloc, free);
++// Allocate one entry from `table`. Only the single table ever grows at runtime
++// (Lua custom dialogs), so `dialogId` is the game's id space.
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
+ 
+-    for (u32 i = 0; i < DIALOG_COUNT; i++) {
+-        const struct DialogEntry* dialogOrig = smlua_text_utils_dialog_get_unmodified(i);
+-        struct DialogEntry* dialog = dialog_table_alloc(NULL);
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_is_cn_string(const u8 *str) {
++    (void)str; return false;
++}
+ 
+-        if (!dialog) {
+-            sys_fatal("Failed to allocate DialogEntry for dialog ID %d", i);
+-        }
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++const u8 *sm64iquedx_rom_dialog_str(u32 index) {
++    (void)index; return NULL;
++}
+ 
+-        memcpy(dialog, dialogOrig, sizeof(struct DialogEntry));
+-        dialog->text = convert_string_sm64_to_ascii(NULL, dialog->str);
+-    }
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++u32 sm64iquedx_rom_dialog_lines(u32 index) {
++    (void)index; return 0;
+ }
+ 
+-struct DialogEntry* dialog_table_alloc(s32 *dialogId) {
+-    DialogTable *table = gDialogTable;
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++u8 *sm64iquedx_text_from_utf8(const char *src) {
++    (void)src; return NULL;
++}
++
++static struct DialogEntry *dialog_table_alloc_from(DialogTable *table, s32 *dialogId) {
++    if (table == NULL) { return NULL; }
+ 
+     if (table->count >= MAX_ALLOCATED_DIALOGS) {
+         LOG_LUA_WARNING("Dialog limit reached! (%d max)", MAX_ALLOCATED_DIALOGS);
+@@ -49,6 +96,45 @@ struct DialogEntry* dialog_table_alloc(s32 *dialogId) {
+     return dialog;
+ }
+ 
++// The Lua-facing copy of a string.
++//
++// UTF-8 strings (the ones converted from the cartridge, and anything a mod
++// wrote in Chinese) can be handed to Lua verbatim -- that is the point of the
++// encoding change: a mod reading dialog.text now sees 炸弹王国 instead of an
++// empty string. Vanilla strings still go through the ASCII conversion.
++static char *dialog_text_from_str(const u8 *str) {
++    if (str == NULL) { return NULL; }
++
++    if (sm64iquedx_is_cn_string(str)) {
++        size_t len = strlen((const char *) str);
++        char *copy = (char *) malloc(len + 1);
++        if (copy != NULL) { memcpy(copy, str, len + 1); }
++        return copy;
++    }
++
++    return convert_string_sm64_to_ascii(NULL, str);
++}
++
++void dialog_table_init(void) {
++    gDialogTable = growing_array_init(gDialogTable, 256, malloc, free);
++
++    for (u32 i = 0; i < DIALOG_COUNT; i++) {
++        const struct DialogEntry* dialogOrig = smlua_text_utils_dialog_get_unmodified(i);
++        struct DialogEntry* dialog = dialog_table_alloc(NULL);
++
++        if (!dialog) {
++            sys_fatal("Failed to allocate DialogEntry for dialog ID %d", i);
++        }
++
++        memcpy(dialog, dialogOrig, sizeof(struct DialogEntry));
++        dialog->text = dialog_text_from_str(dialog->str);
++    }
++}
++
++struct DialogEntry* dialog_table_alloc(s32 *dialogId) {
++    return dialog_table_alloc_from(gDialogTable, dialogId);
++}
++
+ struct DialogEntry* dialog_table_get(s32 dialogId) {
+     if (!IS_VALID_DIALOG(dialogId)) {
+         return NULL;
+@@ -57,6 +143,94 @@ struct DialogEntry* dialog_table_get(s32 dialogId) {
+     return gDialogTable->buffer[dialogId];
+ }
+ 
++// Strings this file built for a mod-replaced dialog, and the mode they were
++// built for. Freeing one is only safe while it is still the entry's `str`:
++// smlua frees the pointer itself when the mod replaces or restores the dialog,
++// so a pointer that no longer matches is not ours any more.
++static u8 *sReplacedStr[DIALOG_COUNT];
++static s8 sReplacedMode[DIALOG_COUNT];
++static bool sReplacedModeInited;
++
++// Called by the Lua text layer right before it frees an entry's string. After
++// that the string is not ours to free any more, whatever the pointer value says.
++void sm64iquedx_dialog_forget(u32 dialogId) {
++    if (dialogId >= DIALOG_COUNT) { return; }
++    sReplacedStr[dialogId] = NULL;
++
++    // The string the caller builds next is built for the switch position in
++    // effect now, so that is what the entry will be holding.
++    sReplacedMode[dialogId] = gSm64IqueDxFontActive ? 1 : 0;
++}
++
++static void sm64iquedx_dialog_apply_replaced(u32 i, struct DialogEntry *dialog) {
++    // What the entry holds depends on the font switch, not on the text switch:
++    // sm64iquedx_text_from_utf8() draws Chinese whenever the font is on.
++    s8 const mode = gSm64IqueDxFontActive ? 1 : 0;
++    u8 *fresh;
++
++    if (dialog->text == NULL) { return; }
++
++    // Both sides go through the same conversion the mod's replace used, so the
++    // result is whatever a build without the module would have produced for the
++    // switch position in effect. The string the entry holds now was built for
++    // sReplacedMode[i]; nothing to do while that still matches.
++    if (sReplacedMode[i] == mode) { return; }
++
++    fresh = sm64iquedx_text_from_utf8(dialog->text);
++    if (fresh == NULL) { return; }
++
++    if (dialog->str == sReplacedStr[i]) {
++        free((u8 *) dialog->str);
++    }
++
++    dialog->str = fresh;
++    sReplacedStr[i] = fresh;
++    sReplacedMode[i] = mode;
++}
++
++void sm64iquedx_dialog_table_apply(bool on) {
++    u32 i;
++
++    if (gDialogTable == NULL) { return; }
++
++    if (!sReplacedModeInited) {
++        memset(sReplacedMode, -1, sizeof(sReplacedMode));
++        sReplacedModeInited = true;
++    }
++
++    for (i = 0; i < DIALOG_COUNT && i < gDialogTable->count; i++) {
++        struct DialogEntry *dialog = gDialogTable->buffer[i];
++        const struct DialogEntry *orig = smlua_text_utils_dialog_get_unmodified(i);
++        const u8 *cnStr;
++        const u8 *want;
++
++        if (dialog == NULL || orig == NULL) { continue; }
++
++        // A mod's text is left alone while the pack is on. With the pack off
++        // the text is converted the way vanilla converts it.
++        if (dialog->replaced) {
++            sm64iquedx_dialog_apply_replaced(i, dialog);
++            continue;
++        }
++
++        cnStr = on ? sm64iquedx_rom_dialog_str(i) : NULL;
++        want = (cnStr != NULL) ? cnStr : orig->str;
++
++        dialog->unused = orig->unused;
++        dialog->leftOffset = orig->leftOffset;
++        dialog->width = orig->width;
++        // The cartridge's line breaks were authored for its own page height;
++        // take the count with the string. Everything else stays vanilla.
++        dialog->linesPerBox = (cnStr != NULL) ? (s8) sm64iquedx_rom_dialog_lines(i) : orig->linesPerBox;
++
++        if (dialog->str == want) { continue; }
++
++        dialog->str = (u8 *) want;
++        free(dialog->text);
++        dialog->text = dialog_text_from_str(want);
++    }
++}
++
+ void dialog_table_reset(void) {
+     DialogTable *table = gDialogTable;
+ 
+@@ -83,18 +257,18 @@ void dialog_table_reset(void) {
+ void dialog_table_shutdown(void) {
+     DialogTable *table = gDialogTable;
+ 
+-    if (!table) return;
++    if (table) {
++        dialog_table_reset();
+ 
+-    dialog_table_reset();
++        for (u32 i = 0; i < DIALOG_COUNT; i++) {
++            struct DialogEntry *dialog = table->buffer[i];
+ 
+-    for (u32 i = 0; i < DIALOG_COUNT; i++) {
+-        struct DialogEntry *dialog = table->buffer[i];
++            free(dialog->text);
++            free(dialog);
++        }
+ 
+-        free(dialog->text);
+-        free(dialog);
++        free(table->buffer);
++        free(table);
++        gDialogTable = NULL;
+     }
+-
+-    free(table->buffer);
+-    free(table);
+-    gDialogTable = NULL;
+ }
+\ No newline at end of file

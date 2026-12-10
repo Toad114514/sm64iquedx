@@ -1,0 +1,22 @@
+diff --git a/src/pc/lua/utils/smlua_misc_utils.c b/src/pc/lua/utils/smlua_misc_utils.c
+--- a/src/pc/lua/utils/smlua_misc_utils.c
++++ b/src/pc/lua/utils/smlua_misc_utils.c
+@@ -259,11 +259,17 @@ static struct TextureInfo sPowerMeterTexturesInfo[] = {
+ };
+ 
+ void hud_render_power_meter(s32 health, f32 x, f32 y, f32 width, f32 height) {
++    // The iQue layout offset is *not* applied here: djui_hud_render_texture()
++    // recognises the wedge textures and shifts them itself (see
++    // sm64iquedx_textures_gauge_texture_dy). That also fixes mods that skip this binding and
++    // rebuild the widget out of the same textures, which is the common case --
++    // HUD mods generally draw their own.
++    f32 gaugeY = y + height / 4;
+     djui_hud_render_texture(&sPowerMeterTexturesInfo[0], x, y, width / 64, height / 64);
+     djui_hud_render_texture(&sPowerMeterTexturesInfo[1], x + (width - 2) / 2, y, width / 64, height / 64);
+     s32 numWedges = MIN(MAX(health >> 8, 0), 8);
+     if (numWedges != 0) {
+-        djui_hud_render_texture(&sPowerMeterTexturesInfo[numWedges + 1], x + (width - 4) / 4, y + height / 4, width / 64,  height / 64);
++        djui_hud_render_texture(&sPowerMeterTexturesInfo[numWedges + 1], x + (width - 4) / 4, gaugeY, width / 64,  height / 64);
+     }
+ }
+ 

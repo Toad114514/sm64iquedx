@@ -1,0 +1,35 @@
+diff --git a/src/menu/intro_geo.c b/src/menu/intro_geo.c
+--- a/src/menu/intro_geo.c
++++ b/src/menu/intro_geo.c
+@@ -110,7 +110,15 @@ Gfx *geo_intro_super_mario_64_logo(s32 state, struct GraphNode *node, UNUSED voi
+         guScale(scaleMat, scaleX, scaleY, scaleZ);
+ 
+         gSPMatrix(dlIter++, scaleMat, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+-        gSPDisplayList(dlIter++, &intro_seg7_dl_0700B3A0);  // draw model
++        // iQue replaced the wordmark mesh outright: the CN vertex block ends at
++        // 0x7A60 while the US one ends at 0x7E60, so this is a different model,
++        // not a texture swap. Both variants use the same scale tables and the
++        // same camera, which is why the CN data can drop straight in.
++        if (gSm64IqueDxTexturesActive) {
++            gSPDisplayList(dlIter++, sm64iquedx_intro_logo);         // 神游马力欧
++        } else {
++            gSPDisplayList(dlIter++, &intro_seg7_dl_0700B3A0);
++        }
+         gSPPopMatrix(dlIter++, G_MTX_MODELVIEW);
+         gSPEndDisplayList(dlIter);
+ 
+@@ -145,7 +153,13 @@ Gfx *geo_intro_tm_copyright(s32 state, struct GraphNode *node, UNUSED void *cont
+                 gDPSetRenderMode(dlIter++, G_RM_AA_XLU_SURF, G_RM_AA_XLU_SURF2);
+                 break;
+         }
+-        gSPDisplayList(dlIter++, &intro_seg7_dl_0700C6A0);  // draw model
++        // The CN card carries two copyright lines plus the TM mark; the US card
++        // has one line and no separate TM quad.
++        if (gSm64IqueDxTexturesActive) {
++            gSPDisplayList(dlIter++, sm64iquedx_intro_copyright);
++        } else {
++            gSPDisplayList(dlIter++, &intro_seg7_dl_0700C6A0);  // draw model
++        }
+         gSPEndDisplayList(dlIter);
+ 
+         // Once the "Super Mario 64" logo has just about zoomed fully, fade in the "TM" and copyright text

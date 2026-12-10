@@ -1,0 +1,60 @@
+diff --git a/src/game/area.c b/src/game/area.c
+--- a/src/game/area.c
++++ b/src/game/area.c
+@@ -13,6 +13,7 @@
+ #include "mario.h"
+ #include "mario_actions_cutscene.h"
+ #include "print.h"
++#include "segment2.h"
+ #include "hud.h"
+ #include "audio/external.h"
+ #include "area.h"
+@@ -31,6 +32,23 @@
+ #include "pc/nametags.h"
+ #include "engine/lighting_engine.h"
+ 
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++s32 sm64iquedx_draw_hud_pseudo(s32 x, s32 y, u8 code) {
++    (void)x; (void)y; (void)code; return 0;
++}
++
+ struct SpawnInfo gPlayerSpawnInfos[MAX_PLAYERS];
+ struct Area gAreaData[MAX_AREAS];
+ 
+@@ -141,8 +159,22 @@ void print_intro_text(void) {
+ #ifdef VERSION_EU
+             print_text(20, 20, "START");
+ #else
+-            print_text_centered(60, 38, "PRESS");
+-            print_text_centered(60, 20, "START");
++            if (gSm64IqueDxTitlesActive) {
++                // iQue shows "按 Start". "按" is not a single font cell: it is a
++                // pseudo-glyph assembled from a 2x2 block of coloured HUD cells
++                // during the render pass (see sm64iquedx_draw_hud_pseudo()). This
++                // function runs in the *update* phase, before a display list
++                // exists, so we only queue a one-byte 0xB0 label for
++                // render_text_labels() to expand -- exactly like the official CN
++                // build's `u8 sp18[] = { 0xB0, 0x00 }`. "START" stays a normal
++                // ASCII line below it.
++                u8 sp18[] = { 0xB0, 0x00 };
++                print_text_centered(60, 38, (char *) sp18);
++                print_text_centered(60, 20, "START");
++            } else {
++                print_text_centered(60, 38, "PRESS");
++                print_text_centered(60, 20, "START");
++            }
+ #endif
+         }
+     }

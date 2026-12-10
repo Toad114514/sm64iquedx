@@ -1,0 +1,1923 @@
+diff --git a/src/game/ingame_menu.c b/src/game/ingame_menu.c
+--- a/src/game/ingame_menu.c
++++ b/src/game/ingame_menu.c
+@@ -40,6 +40,216 @@
+ #include "menu/ingame_text.h"
+ #include "pc/dialog_table.h"
+ 
++// CN-aware course/act name lookups. Declared in ingame_menu.h (star_select.c
++// needs them too) and defined further down in this file.
++
++// Runtime feature switches: text covers the dialog and name strings, titles the
++// coloured HUD headlines. The text switch has to be visible from the dialog
++// geometry further down (render_dialog_box_type), not just from the name
++// lookups: the iQue dialog layout is a line taller and spaces its lines 20px
++// apart, so switching only the strings would leave the text overflowing the
++// US box.
++#define CN_TEXT_ACTIVE() (gSm64IqueDxTextActive != 0)
++#define CN_TITLES_ACTIVE() (gSm64IqueDxTitlesActive != 0)
++
++// Is the dialog on screen laid out with iQue *page* metrics?
++//
++// Two separate questions live in this file, and they do not have the same
++// answer:
++//
++//   CN_DIALOG_PITCH()  20px line spacing -- a property of the glyphs. True
++//                      when the string contains a 16x16 CJK cell, because
++//                      those need the extra 4px or they touch the line below.
++//                      A romhack's "★★★★ ... Super Mario Star Road" has no CJK
++//                      in it, so it keeps the 16px pitch its author wrote for.
++//
++//   CN_DIALOG_LAYOUT() one line fewer per page, and the 20px-pitch marker
++//                      offsets that go with it. True only for the strings the
++//                      pack itself installed from the cartridge (a `replaced`
++//                      entry always keeps the page break its author asked for:
++//                      smlua_text_utils_dialog_replace() passes linesPerBox and
++//                      the text depends on it).
++//
++// Read from the string that will actually be drawn, NOT from the pack switch.
++// The two normally agree, but Lua can break the tie: a mod (or a romhack --
++// they all go through smlua_text_utils_dialog_replace()) may overwrite a
++// dialog with its own text, and sm64iquedx_apply_text_tables() deliberately leaves
++// `replaced` entries alone. Deriving the geometry from the switch drew an
++// English dialog with CN metrics; deriving it from "is this UTF-8" drew a
++// romhack's Star Road title with CN metrics too (20px gaps, 3 lines per page
++// where the mod asked for 4). Layout is a property of the glyphs and of the
++// author's page break, so it has to follow those two.
++//
++// Set once per frame at the top of render_dialog_entries(); every geometry
++// decision below (box height, line pitch, page length, the two triangles) is
++// reached from that function with the same dialog.
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++void sm64iquedx_font_render_char(u16 code) {
++    (void)code;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++void sm64iquedx_draw_glyph_rect(s32 x, s32 y, u16 code) {
++    (void)x; (void)y; (void)code;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++void sm64iquedx_draw_glyph_rect_scaled(s32 x, s32 y, u16 code, s32 cell) {
++    (void)x; (void)y; (void)code; (void)cell;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++f32 sm64iquedx_char_width(u16 code) {
++    (void)code;
++    return 0.0f;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++s32 sm64iquedx_draw_hud_title(s32 x, s32 y, const u8 *str) {
++    (void)x; (void)y; (void)str; return 0;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++u8 *sm64iquedx_text_from_utf8(const char *src) {
++    (void)src;
++    return NULL;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_is_cn_string(const u8 *str) {
++    (void)str; return false;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++const u8 *sm64iquedx_label_get(Sm64IqueDxLabelId id) {
++    (void)id; return NULL;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++const u8 *sm64iquedx_strip_course_name_decoration(const u8 *name) {
++    return name;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++Sm64IqueDxChar sm64iquedx_read_char(const u8 *str, s32 index) {
++    Sm64IqueDxChar ch;
++    (void)str;
++    (void)index;
++    ch.kind = SM64IQUEDX_CHAR_END;
++    ch.code = 0;
++    ch.ascii = 0;
++    ch.length = 1;
++    return ch;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++f32 sm64iquedx_char_width_of(const Sm64IqueDxChar *ch, const u8 *vanillaWidths) {
++    (void)ch; (void)vanillaWidths; return 0.0f;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++u8 sm64iquedx_ascii_to_dialog_char(u8 ascii) {
++    (void)ascii; return 0;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_string_has_wide(const u8 *str) {
++    (void)str; return false;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_rom_name_contains(const u8 *str) {
++    (void)str; return false;
++}
++
++static bool sDialogLayoutCn = false;
++static bool sDialogPitchCn = false;
++#define CN_DIALOG_LAYOUT() (sDialogLayoutCn)
++#define CN_DIALOG_PITCH() (sDialogPitchCn)
++
++// ---------------------------------------------------------------------------
++// One char walker for every renderer in this file
++// ---------------------------------------------------------------------------
++//
++// UTF-8 strings (everything the pack installs, and anything a mod writes in
++// Chinese) go through sm64iquedx_read_char(). Vanilla strings keep their single-byte
++// encoding and are wrapped in the same struct so the callers below have one
++// shape to deal with:
++//
++//   Sm64IqueDxChar.kind == SM64IQUEDX_CHAR_LEGACY -> `code` is the raw vanilla font index
++//   Sm64IqueDxChar.kind == SM64IQUEDX_CHAR_NARROW -> `ascii` is a printable character
++//
++// The two are unified by the callers: NARROW is converted to a font index with
++// sm64iquedx_ascii_to_dialog_char(), which is what makes a mixed "English 中文" string
++// work without knowing in advance what it is.
++static Sm64IqueDxChar sm64iquedx_walk_char(const u8 *str, s32 pos, bool cn) {
++    Sm64IqueDxChar ch;
++    u8 byte = str[pos];
++
++    if (cn) { return sm64iquedx_read_char(str, pos); }
++
++    ch.code = byte;
++    ch.ascii = 0;
++    ch.length = 1;
++    if (byte == DIALOG_CHAR_TERMINATOR) {
++        ch.kind = SM64IQUEDX_CHAR_END;
++        return ch;
++    }
++    if (byte == DIALOG_CHAR_NEWLINE) {
++        ch.kind = SM64IQUEDX_CHAR_NEWLINE;
++        return ch;
++    }
++
++    ch.kind = SM64IQUEDX_CHAR_LEGACY;
++    return ch;
++}
++
++// The font index a caller should hand to render_generic_char() /
++// gDialogCharWidths[] for anything that is not a full-width glyph.
++static u8 sm64iquedx_walk_font_index(const Sm64IqueDxChar *ch) {
++    if (ch->kind == SM64IQUEDX_CHAR_NARROW) { return sm64iquedx_ascii_to_dialog_char(ch->ascii); }
++    if (ch->kind == SM64IQUEDX_CHAR_MISSING) { return sm64iquedx_ascii_to_dialog_char('?'); }
++    return (u8) ch->code;
++}
++
+ u16 gDialogColorFadeTimer;
+ s8 gLastDialogLineNum;
+ s32 gDialogVariable;
+@@ -458,16 +668,31 @@ f32 get_generic_dialog_width(u8* dialog) {
+     f32 largestWidth = 0;
+     f32 width = 0;
+     u8* d = dialog;
+-    while (*d != DIALOG_CHAR_TERMINATOR) {
+-        if (*d == DIALOG_CHAR_NEWLINE) {
++    s32 pos = 0;
++    // The encoding cannot change during the walk, and sm64iquedx_is_cn_string() is a
++    // table scan. Hoist it out of the loop.
++    bool cn = sm64iquedx_is_cn_string(d);
++
++    // Iteration is capped so a malformed buffer can never drive this off the
++    // end of its array.
++    for (s32 cap = 0; cap < 4096; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(d, pos, cn);
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
+             width = 0;
+-            d++;
++            pos += ch.length;
+             continue;
+         }
+-        width += (f32)(gDialogCharWidths[*d]);
++
++        width += sm64iquedx_char_width_of(&ch, gDialogCharWidths);
+         largestWidth = MAX(width, largestWidth);
+-        d++;
++        pos += ch.length;
+     }
++
+     return largestWidth;
+ #endif
+ }
+@@ -482,9 +707,19 @@ f32 get_generic_ascii_string_width(const char* ascii) {
+ f32 get_generic_dialog_height(u8* dialog) {
+     s32 lines = 0;
+     u8* d = dialog;
+-    while (*d != DIALOG_CHAR_TERMINATOR) {
+-        if (*d == DIALOG_CHAR_NEWLINE) { lines++; }
+-        d++;
++    s32 pos = 0;
++    bool cn = sm64iquedx_is_cn_string(d);
++
++    for (s32 cap = 0; cap < 4096; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(d, pos, cn);
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++            lines++;
++        }
++        pos += ch.length;
+     }
+     return lines * 14;
+ }
+@@ -508,6 +743,11 @@ void print_generic_ascii_string(s16 x, s16 y, const char* ascii) {
+ #define MAX_STRING_WIDTH 16
+ #endif
+ 
++// Line advance for a CN newline token. CN cells are SM64IQUEDX_GLYPH_H (16) tall and
++// are drawn upwards from the cursor, so this has to be taller than 16 or
++// consecutive lines touch. The iQue build advances 18 for exactly this reason.
++#define CN_LINE_STEP (SM64IQUEDX_GLYPH_H + 2)
++
+ /**
+  * Prints a generic white string.
+  * In JP/EU a IA1 texture is used but in US a IA4 texture is used.
+@@ -516,6 +756,10 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+     UNUSED s8 mark = DIALOG_MARK_NONE; // unused in EU
+     s32 strPos = 0;
+     u8 lineNum = 1;
++    // Whether `str` uses the CN encoding cannot change while we walk it, and
++    // sm64iquedx_is_cn_string() is a table scan. Hoisting it out of the loop below
++    // keeps this from rescanning the CN tables once per glyph.
++    bool cn = sm64iquedx_is_cn_string(str);
+ #ifdef VERSION_EU
+     s16 xCoord = x;
+     s16 yCoord = 240 - y;
+@@ -525,8 +769,59 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+     create_dl_translation_matrix(MENU_MTX_PUSH, x, y, 0.0f);
+ #endif
+ 
+-    while (str[strPos] != DIALOG_CHAR_TERMINATOR) {
+-        switch (str[strPos]) {
++    // NOTE: the loop test cannot be `chCode != DIALOG_CHAR_TERMINATOR`
++    // when CN text is in play: every CN control token starts with 0xFF, so a
++    // CN newline (0xFF 0xFE) or space (0xFF 0x9E) would look like the end of
++    // the string. The CN branch below decodes the full two-byte token and only
++    // 0xFF 0xFF terminates.
++    //
++    // The iteration count is capped: if `str` ever turns out to be a vanilla
++    // buffer (e.g. the ROM {0xFF, 0x00...} stubs), the CN walker would read
++    // 0xFF 0x00 as a glyph and never find 0xFF 0xFF, running off the end of the
++    // array. The cap turns that into a truncated string instead of a segfault.
++    for (s32 strCap = 0; strCap < 4096; strCap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(str, strPos, cn);
++        u8 chCode;
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++#ifdef VERSION_EU
++            yCoord += 16;
++            xCoord = x;
++            lineNum++;
++#else
++            // Same re-anchor the vanilla 0xFE case does below: on non-EU the
++            // cursor is the modelview matrix, so a newline has to pop the
++            // current line and push a fresh one a line lower.
++            //
++            // The CN step is 18px, not MAX_STRING_WIDTH (16): a CN cell is
++            // SM64IQUEDX_GLYPH_H (16) tall and is drawn *upwards* from the cursor, so
++            // 16 would butt each line against the one above it. 18 is what the
++            // iQue build uses for its own newline.
++            gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
++            create_dl_translation_matrix(MENU_MTX_PUSH, x, y - (lineNum * CN_LINE_STEP), 0.0f);
++            lineNum++;
++#endif
++            strPos += ch.length;
++            continue;
++        }
++
++        if (ch.kind == SM64IQUEDX_CHAR_WIDE) {
++            sm64iquedx_font_render_char(ch.code);
++            create_dl_translation_matrix(MENU_MTX_NOPUSH, sm64iquedx_char_width(ch.code), 0.0f, 0.0f);
++            strPos += ch.length;
++            continue;
++        }
++
++        // Everything else is a single-byte glyph: ASCII (converted to a font
++        // index), a legacy LUT code, or '?' for a character the atlas lacks.
++        chCode = sm64iquedx_walk_font_index(&ch);
++        strPos += ch.length;
++
++        switch (chCode) {
+ #ifdef VERSION_EU
+             case DIALOG_CHAR_SPACE:
+                 xCoord += 5;
+@@ -539,41 +834,41 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+             case DIALOG_CHAR_LOWER_A_GRAVE:
+             case DIALOG_CHAR_LOWER_A_CIRCUMFLEX:
+             case DIALOG_CHAR_LOWER_A_UMLAUT:
+-                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('a'), str[strPos] & 0xF);
++                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('a'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_UPPER_A_UMLAUT: // @bug grave and circumflex (0x64-0x65) are absent here
+-                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('A'), str[strPos] & 0xF);
++                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('A'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_LOWER_E_GRAVE:
+             case DIALOG_CHAR_LOWER_E_CIRCUMFLEX:
+             case DIALOG_CHAR_LOWER_E_UMLAUT:
+             case DIALOG_CHAR_LOWER_E_ACUTE:
+-                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('e'), str[strPos] & 0xF);
++                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('e'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_UPPER_E_GRAVE:
+             case DIALOG_CHAR_UPPER_E_CIRCUMFLEX:
+             case DIALOG_CHAR_UPPER_E_UMLAUT:
+             case DIALOG_CHAR_UPPER_E_ACUTE:
+-                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('E'), str[strPos] & 0xF);
++                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('E'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_LOWER_U_GRAVE:
+             case DIALOG_CHAR_LOWER_U_CIRCUMFLEX:
+             case DIALOG_CHAR_LOWER_U_UMLAUT:
+-                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('u'), str[strPos] & 0xF);
++                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('u'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_UPPER_U_UMLAUT: // @bug grave and circumflex (0x84-0x85) are absent here
+-                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('U'), str[strPos] & 0xF);
++                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('U'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_LOWER_O_CIRCUMFLEX:
+             case DIALOG_CHAR_LOWER_O_UMLAUT:
+-                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('o'), str[strPos] & 0xF);
++                render_lowercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('o'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_UPPER_O_UMLAUT: // @bug circumflex (0x95) is absent here
+-                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('O'), str[strPos] & 0xF);
++                render_uppercase_diacritic(&xCoord, &yCoord, ASCII_TO_DIALOG('O'), chCode & 0xF);
+                 break;
+             case DIALOG_CHAR_LOWER_I_CIRCUMFLEX:
+             case DIALOG_CHAR_LOWER_I_UMLAUT:
+-                render_lowercase_diacritic(&xCoord, &yCoord, DIALOG_CHAR_I_NO_DIA, str[strPos] & 0xF);
++                render_lowercase_diacritic(&xCoord, &yCoord, DIALOG_CHAR_I_NO_DIA, chCode & 0xF);
+                 break;
+ #else // i.e. not EU
+             case DIALOG_CHAR_DAKUTEN:
+@@ -628,11 +923,11 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+                 break; // ? needed to match
+             default:
+ #ifdef VERSION_EU
+-                render_generic_char_at_pos(xCoord, yCoord, str[strPos]);
+-                xCoord += gDialogCharWidths[str[strPos]];
++                render_generic_char_at_pos(xCoord, yCoord, chCode);
++                xCoord += gDialogCharWidths[chCode];
+                 break;
+ #else
+-                render_generic_char(str[strPos]);
++                render_generic_char(chCode);
+                 if (mark != DIALOG_MARK_NONE) {
+                     create_dl_translation_matrix(MENU_MTX_PUSH, 5.0f, 5.0f, 0.0f);
+                     render_generic_char(mark + 0xEF);
+@@ -643,13 +938,13 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+ #if defined(VERSION_JP) || defined(VERSION_SH)
+                 create_dl_translation_matrix(MENU_MTX_NOPUSH, 10.0f, 0.0f, 0.0f);
+ #else
+-                create_dl_translation_matrix(MENU_MTX_NOPUSH, (f32)(gDialogCharWidths[str[strPos]]), 0.0f, 0.0f);
++                create_dl_translation_matrix(MENU_MTX_NOPUSH, (f32)(gDialogCharWidths[chCode]), 0.0f, 0.0f);
+                 break; // what an odd difference. US added a useless break here.
+ #endif
+ #endif
+         }
+ 
+-        strPos++;
++        // strPos already advanced by ch.length above.
+     }
+ 
+ #ifndef VERSION_EU
+@@ -658,8 +953,7 @@ void print_generic_string(s16 x, s16 y, const u8 *str) {
+ }
+ 
+ #ifdef VERSION_EU
+-void print_hud_char_umlaut(s16 x, s16 y, u8 chr) {
+-    void **fontLUT = segmented_to_virtual(main_hud_lut);
++void print_hud_char_umlaut(s16 x, s16 y, u8 chr) {    void **fontLUT = segmented_to_virtual(main_hud_lut);
+ 
+     gDPPipeSync(gDisplayListHead++);
+     gDPSetTextureImage(gDisplayListHead++, G_IM_FMT_RGBA, G_IM_SIZ_16b, 1, fontLUT[chr]);
+@@ -684,6 +978,38 @@ void print_hud_lut_string(s8 hudLUT, s16 x, s16 y, const u8 *str) {
+ 
+     u32 xStride; // X separation
+ 
++    // The HUD LUT is an RGBA16 coloured 8x8 font and has no CJK glyphs, so a CN
++    // string cannot go through the vanilla path at all -- every 0xFF lead byte
++    // would end the line immediately. Hand those to print_generic_string(),
++    // which already renders CJK through the IA8 dialog font.
++    //
++    // This is what makes the pause screen's "PAUSE" title and the HUD's
++    // "HI SCORE" / "CONGRATULATIONS" lines translate: they are all drawn with
++    // this function rather than the menu font.
++    //
++    // The two paths disagree about where y=0 is, and getting this wrong is
++    // silent -- the text still draws, just in the wrong place:
++    //   - this function emits gSPTextureRectangle, which gfx_draw_rectangle()
++    //     maps straight to NDC with `ndc_y = -(y / (4 * HALF_HEIGHT)) + 1`,
++    //     i.e. y grows DOWNWARD from the top of the screen. Every caller relies
++    //     on that: y=32 is the HUD timer, y=185 the coin counter.
++    //   - print_generic_string() pushes an ortho matrix from
++    //     create_dl_ortho_matrix(), in which y grows UPWARD from the bottom.
++    // Passing y through unchanged therefore lands a CN string mirrored about
++    // the middle of the screen. That is exactly how the pause menu's "暂停"
++    // ended up drawn at row 81-from-top == row 143-from-bottom, i.e. on top of
++    // the course-name row, where it read as a smudge behind "炸弹王国" rather
++    // than as a title.
++    //
++    // Convert explicitly. A CN glyph cell is SM64IQUEDX_GLYPH_H tall and
++    // print_generic_string() takes the BOTTOM edge, so a glyph whose top edge
++    // should sit at screen row `y` is drawn at menu row
++    // SCREEN_HEIGHT - y - SM64IQUEDX_GLYPH_H.
++    if (sm64iquedx_is_cn_string(str)) {
++        print_generic_string(x, SCREEN_HEIGHT - y - SM64IQUEDX_GLYPH_H, str);
++        return;
++    }
++
+     if (hudLUT == HUD_LUT_JPMENU) {
+         xStride = 16;
+     } else { // HUD_LUT_GLOBAL
+@@ -758,27 +1084,108 @@ void print_menu_char_umlaut(s16 x, s16 y, u8 chr) {
+ }
+ #endif
+ 
++// Re-arm just the tile parameters the vanilla branches of
++// print_menu_generic_string() rely on, after a CJK glyph borrowed the render
++// tile for its 16x16 cell.
++//
++// This deliberately does NOT replay dl_menu_ia8_text_begin, even though that is
++// the obvious "put it back" call: the display list also resets the environment
++// colour to opaque white (see levels/menu/leveldata.c), and every screen that
++// prints its menu text black -- the act select torna sets env colour (0,0,0)
++// right before this -- would have its following vanilla characters silently
++// flipped to white.
++static void restore_menu_ia8_text_tile(void) {
++    gDPSetTile(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 0, 0, G_TX_LOADTILE, 0,
++               G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOLOD,
++               G_TX_WRAP | G_TX_NOMIRROR, G_TX_NOMASK, G_TX_NOLOD);
++    gDPTileSync(gDisplayListHead++);
++    gDPSetTile(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 1, 0, G_TX_RENDERTILE, 0,
++               G_TX_CLAMP, 3, G_TX_NOLOD, G_TX_CLAMP, 3, G_TX_NOLOD);
++    gDPSetTileSize(gDisplayListHead++, G_TX_RENDERTILE, 0, 0,
++                   (8 - 1) << G_TEXTURE_IMAGE_FRAC, (8 - 1) << G_TEXTURE_IMAGE_FRAC);
++}
++
+ void print_menu_generic_string(s16 x, s16 y, const u8 *str) {
+     UNUSED s8 mark = DIALOG_MARK_NONE; // unused in EU
+     s32 strPos = 0;
+     u32 curX = x;
+     u32 curY = y;
+     void **fontLUT = segmented_to_virtual(menu_font_lut);
++    bool cn = sm64iquedx_is_cn_string(str);
++    // A CJK glyph is drawn with sm64iquedx_draw_glyph_rect(), which reprograms
++    // G_TX_RENDERTILE for a 16x16 IA8 cell. Every vanilla branch below draws a
++    // bare gSPTextureRectangle and relies on the tile dl_menu_ia8_text_begin
++    // installed, so that tile has to be re-armed before the next vanilla
++    // character -- otherwise 8x8 menu glyphs are sampled with CJK geometry and
++    // smear. See restore_menu_ia8_text_tile() for why the display list itself
++    // is not replayed. (The dialog counterpart render_generic_char() re-emits
++    // its own tile settings every call, which is why print_generic_string()
++    // does not need this.)
++    //
++    // This flag is file-static, NOT a local: the tile is display-list state and
++    // outlives any single call. The star select screen draws a CJK act name and
++    // then the vanilla 8x8 star numbers through separate calls, and a local
++    // would be re-initialised to false by the second call -- so the numbers
++    // would be sampled with the CJK 16x16 geometry and come out as garbage.
++    // That breakage is independent of the text-pack switch, which is why it
++    // persisted with the pack both on and off.
++    static bool tileDirty = false;
++
++    // NOTE: the loop test cannot stay a byte-wise
++    // `str[strPos] != DIALOG_CHAR_TERMINATOR` when CN text is in play: every CN
++    // control token starts with 0xFF, so a CN space (0xFF 0x9E) would read as
++    // end-of-string and truncate the rest of the line. The CN branch decodes
++    // whole two-byte tokens and only 0xFF 0xFF terminates.
++    //
++    // The iteration count is capped so a vanilla buffer can never be walked off
++    // the end of its array.
++    for (s32 cap = 0; cap < 1024; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(str, strPos, cn);
++        u8 chCode;
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++            strPos += ch.length;
++            continue;
++        }
++        if (ch.kind == SM64IQUEDX_CHAR_WIDE) {
++            // A CJK cell is 16px tall and is drawn from curY downwards.
++            //
++            // CJK: a 16x16 cell drawn as a plain rectangle, exactly like the
++            // vanilla branches below. Do NOT push a matrix and reuse
++            // sm64iquedx_font_render_char() -- see sm64iquedx_draw_glyph_rect().
++            sm64iquedx_draw_glyph_rect(curX, curY, ch.code);
++            tileDirty = true;
++            curX += (u32) sm64iquedx_char_width(ch.code);
++            strPos += ch.length;
++            continue;
++        }
+ 
+-    while (str[strPos] != DIALOG_CHAR_TERMINATOR) {
+-        switch (str[strPos]) {
++        // A single-byte glyph: ASCII (converted to a menu-font index), a
++        // legacy LUT code, or '?' when the atlas has no glyph for the char.
++        chCode = sm64iquedx_walk_font_index(&ch);
++        strPos += ch.length;
++
++        if (tileDirty) {
++            restore_menu_ia8_text_tile();
++            tileDirty = false;
++        }
++
++        switch (chCode) {
+ #ifdef VERSION_EU
+             case DIALOG_CHAR_UPPER_A_UMLAUT:
+                 print_menu_char_umlaut(curX, curY, ASCII_TO_DIALOG('A'));
+-                curX += gDialogCharWidths[str[strPos]];
++                curX += gDialogCharWidths[chCode];
+                 break;
+             case DIALOG_CHAR_UPPER_U_UMLAUT:
+                 print_menu_char_umlaut(curX, curY, ASCII_TO_DIALOG('U'));
+-                curX += gDialogCharWidths[str[strPos]];
++                curX += gDialogCharWidths[chCode];
+                 break;
+             case DIALOG_CHAR_UPPER_O_UMLAUT:
+                 print_menu_char_umlaut(curX, curY, ASCII_TO_DIALOG('O'));
+-                curX += gDialogCharWidths[str[strPos]];
++                curX += gDialogCharWidths[chCode];
+                 break;
+ #else
+             case DIALOG_CHAR_DAKUTEN:
+@@ -792,19 +1199,21 @@ void print_menu_generic_string(s16 x, s16 y, const u8 *str) {
+                 curX += 4;
+                 break;
+             default:
+-                gDPSetTextureImage(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 1, fontLUT[str[strPos]]);
++                // Same half-line correction as the CN-glyph branch above: an
++                // 8px vanilla glyph inside a 16px CN line sits 4px high.
++                gDPSetTextureImage(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 1, fontLUT[chCode]);
+                 gDPLoadSync(gDisplayListHead++);
+                 gDPLoadBlock(gDisplayListHead++, G_TX_LOADTILE, 0, 0, 8 * 8 - 1, CALC_DXT(8, G_IM_SIZ_8b_BYTES));
+-                gSPTextureRectangle(gDisplayListHead++, curX << 2, curY << 2, (curX + 8) << 2,
+-                                    (curY + 8) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
++                gSPTextureRectangle(gDisplayListHead++, curX << 2, (curY + (cn ? 4 : 0)) << 2, (curX + 8) << 2,
++                                    (curY + (cn ? 4 : 0) + 8) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+ 
+ #ifndef VERSION_EU
+                 if (mark != DIALOG_MARK_NONE) {
+                     gDPSetTextureImage(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 1, fontLUT[mark + 0xEF]);
+                     gDPLoadSync(gDisplayListHead++);
+                     gDPLoadBlock(gDisplayListHead++, G_TX_LOADTILE, 0, 0, 8 * 8 - 1, CALC_DXT(8, G_IM_SIZ_8b_BYTES));
+-                    gSPTextureRectangle(gDisplayListHead++, (curX + 6) << 2, (curY - 7) << 2,
+-                                        (curX + 6 + 8) << 2, (curY - 7 + 8) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
++                    gSPTextureRectangle(gDisplayListHead++, (curX + 6) << 2, (curY - 7 + (cn ? 4 : 0)) << 2,
++                                        (curX + 6 + 8) << 2, (curY - 7 + (cn ? 4 : 0) + 8) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+ 
+                     mark = DIALOG_MARK_NONE;
+                 }
+@@ -812,13 +1221,102 @@ void print_menu_generic_string(s16 x, s16 y, const u8 *str) {
+ #if defined(VERSION_JP) || defined(VERSION_SH)
+                 curX += 9;
+ #else
+-                curX += gDialogCharWidths[str[strPos]];
++                curX += gDialogCharWidths[chCode];
+ #endif
+         }
+-        strPos++;
++        // strPos already advanced by ch.length above.
+     }
+ }
+ 
++// print_menu_generic_string() for a list that cannot fit a 16px CN cell.
++//
++// The file-select score table prints 17 rows 12px apart, and the vanilla 8px
++// menu glyph fits that grid with room to spare. A CN glyph is 16x16, so at full
++// size every name overlaps the row below it. The official iQue build answered
++// that by splitting the list into two pages of eight; this port keeps the
++// one-page layout and draws the name into a 12px cell instead.
++//
++// Scope is deliberately narrow: it only takes over when the string actually
++// contains a CJK glyph, so vanilla names, English mod names and the score
++// numbers keep the exact path they had. The " 1 " decoration in front of a CN
++// course name is skipped -- in a fixed-order list the position already says
++// which course it is, and a 12px row has no room for it.
++void print_menu_generic_string_compact(s16 x, s16 y, const u8 *str, s16 cell) {
++    s32 strPos = 0;
++    s32 curX = x;
++    bool cn = sm64iquedx_is_cn_string(str);
++    bool drewCjk = false;
++    // A CJK cell reprograms G_TX_RENDERTILE for a 16x16 IA8 tile; a vanilla 8x8
++    // glyph drawn afterwards needs the menu tile back first, exactly like
++    // print_menu_generic_string(). A local is enough here because the tail of
++    // this function always restores the tile for whoever draws next.
++    bool tileDirty = false;
++
++    if (!cn) {
++        print_menu_generic_string(x, y, str);
++        return;
++    }
++
++    // One pass to decide: a CN buffer with no CJK in it (a mod's English name,
++    // which is registered as UTF-8 all the same) must go through the normal
++    // path rather than lose its letters here.
++    for (s32 cap = 0; cap < 256; cap++) {
++        Sm64IqueDxChar probe = sm64iquedx_read_char(str, strPos);
++
++        if (probe.kind == SM64IQUEDX_CHAR_END) { break; }
++        if (probe.kind == SM64IQUEDX_CHAR_WIDE) { drewCjk = true; break; }
++        strPos += probe.length;
++    }
++    if (!drewCjk) {
++        print_menu_generic_string(x, y, str);
++        return;
++    }
++
++    strPos = 0;
++    for (s32 cap = 0; cap < 256; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_read_char(str, strPos);
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) { break; }
++        strPos += ch.length;
++
++        if (ch.kind == SM64IQUEDX_CHAR_WIDE) {
++            sm64iquedx_draw_glyph_rect_scaled(curX, y, ch.code, cell);
++            tileDirty = true;
++            curX += cell;
++        } else if (ch.kind == SM64IQUEDX_CHAR_NARROW && ch.ascii == ' ') {
++            curX += cell / 2;
++        } else {
++            // A vanilla 8x8 glyph: an ASCII letter or digit, or a legacy LUT
++            // code such as a bold button. Draw it for real. An earlier revision
++            // only advanced the cursor here, so a name like "马里奥 64" kept the
++            // CJK and silently lost the digits. Native 8x8 size (the row is 12px
++            // and the CJK cells are already scaled down), vertically centred,
++            // with the same half-cell advance the CJK line gives a narrow glyph.
++            u8 chCode = sm64iquedx_walk_font_index(&ch);
++            s32 gy = y + ((cell > 8) ? (cell - 8) / 2 : 0);
++            void **fontLUT = segmented_to_virtual(menu_font_lut);
++
++            if (tileDirty) {
++                restore_menu_ia8_text_tile();
++                tileDirty = false;
++            }
++            gDPSetTextureImage(gDisplayListHead++, G_IM_FMT_IA, G_IM_SIZ_8b, 1, fontLUT[chCode]);
++            gDPLoadSync(gDisplayListHead++);
++            gDPLoadBlock(gDisplayListHead++, G_TX_LOADTILE, 0, 0, 8 * 8 - 1, CALC_DXT(8, G_IM_SIZ_8b_BYTES));
++            gSPTextureRectangle(gDisplayListHead++, curX << 2, gy << 2, (curX + 8) << 2, (gy + 8) << 2,
++                                G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
++            curX += 8;
++        }
++        // Newlines are impossible in a one-line list row.
++    }
++
++    // A CJK cell was the last thing written, and it reprogrammed
++    // G_TX_RENDERTILE for a 16x16 IA8 tile. The rows printed after this one
++    // start with a fresh texture load, but the score column next to the name is
++    // 8x8 -- leave the tile the way the vanilla path expects.
++    restore_menu_ia8_text_tile();
++}
++
+ void print_credits_string(s16 x, s16 y, const u8 *str) {
+     s32 strPos = 0;
+     void **fontLUT = segmented_to_virtual(main_credits_font_lut);
+@@ -918,10 +1416,21 @@ void handle_menu_scrolling(s8 scrollDirection, s8 *currentIndex, s8 minIndex, s8
+ s16 get_str_x_pos_from_center(s16 centerPos, u8 *str, UNUSED f32 scale) {
+     s16 strPos = 0;
+     f32 spacesWidth = 0.0f;
++    bool cn = sm64iquedx_is_cn_string(str);
+ 
+-    while (str[strPos] != DIALOG_CHAR_TERMINATOR) {
+-        spacesWidth += gDialogCharWidths[str[strPos]];
+-        strPos++;
++    // Iteration capped so a malformed buffer cannot run off its array.
++    for (s32 cap = 0; cap < 4096; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(str, strPos, cn);
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++            strPos += ch.length;
++            continue;
++        }
++        spacesWidth += sm64iquedx_char_width_of(&ch, gDialogCharWidths);
++        strPos += ch.length;
+     }
+     // return the x position of where the string starts as half the string's
+     // length from the position of the provided center.
+@@ -955,10 +1464,21 @@ s16 get_str_x_pos_from_center_scale(s16 centerPos, u8 *str, f32 scale) {
+ s16 get_string_width(u8 *str) {
+     s16 strPos = 0;
+     s16 width = 0;
++    bool cn = sm64iquedx_is_cn_string(str);
+ 
+-    while (str[strPos] != DIALOG_CHAR_TERMINATOR) {
+-        width += gDialogCharWidths[str[strPos]];
+-        strPos++;
++    // Iteration capped for the same reason.
++    for (s32 cap = 0; cap < 4096; cap++) {
++        Sm64IqueDxChar ch = sm64iquedx_walk_char(str, strPos, cn);
++
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            break;
++        }
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++            strPos += ch.length;
++            continue;
++        }
++        width += (s16) sm64iquedx_char_width_of(&ch, gDialogCharWidths);
++        strPos += ch.length;
+     }
+     return width;
+ }
+@@ -1093,8 +1613,20 @@ bool handle_dialog_hook(s32 dialogId) {
+     }
+ 
+     free(sOverrideDialogHookString);
++    sOverrideDialogHookString = NULL;
++
++    // A mod's override is honoured as-is, including one written in Chinese.
++    //
++    // It used to be dropped while the pack was on, because the pack drew its
++    // own table and installing mod text over it would have painted English with
++    // Chinese spacing. There is one table and one renderer now: the override
++    // simply becomes the string that is drawn, and the UTF-8 walker deals with
++    // whatever mix of languages it contains.
++    //
++    // `openDialogBox = false` above still wins (that is the API for "show
++    // nothing at all"), and a NULL override means "keep the current text".
+     if (dialogTextOverride != NULL) {
+-        sOverrideDialogHookString = convert_string_ascii_to_sm64(NULL, dialogTextOverride, false);
++        sOverrideDialogHookString = sm64iquedx_text_from_utf8(dialogTextOverride);
+     } else {
+         sOverrideDialogHookString = NULL;
+     }
+@@ -1210,7 +1742,33 @@ void render_dialog_box_type(struct DialogEntry *dialog, s8 linesPerBox) {
+     f32 dialogWidth = 130 * 1.1f;
+     if (dialogWidth < gDialogMinWidth) dialogWidth = gDialogMinWidth;
+     create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL1, Y_VAL1, 0);
+-    create_dl_scale_matrix(MENU_MTX_NOPUSH, dialogWidth / 130, ((f32) linesPerBox / Y_VAL2) + 0.1, 1.0f);
++
++    // The background box is a 130x80 quad (see shade_screen()), stretched in y
++    // so its 80 units cover the text window. Vanilla writes that stretch as
++    // `linesPerBox / Y_VAL2`, and Y_VAL2 exists only so the result equals
++    //     linesPerBox * lineHeight / 80
++    // with lineHeight 16 (US/EU) or 20 (JP/SH): 80 units of box per 80px of
++    // text, plus a flat 0.1 that leaves 8px of clearance under the last line.
++    //
++    // Written in pixels rather than as `linesPerBox / Y_VAL2` because the line
++    // height now depends on the string, not on the build, and the two forms
++    // only agree at the vanilla page heights. With 6 CJK lines the old form
++    // gives 7/5 + 0.1 = 1.5, i.e. exactly 120px of box for 120px of text --
++    // zero clearance, so the bottom of the last line (and its drop shadow)
++    // hangs out of the box. The real answer is 6*20/80 + 0.1 = 1.6 = 128px.
++    //
++    // Same runtime decision as the strings, like everything else here: a
++    // Lua-replaced English dialog keeps the US line height and the US box, and
++    // so does a romhack's ASCII title with vanilla icon tiles in it.
++    f32 lineHeight = 16.0f;
++#if defined(VERSION_JP) || defined(VERSION_SH)
++    lineHeight = 20.0f;
++#endif
++    if (CN_DIALOG_PITCH()) {
++        lineHeight = 20.0f;
++    }
++    create_dl_scale_matrix(MENU_MTX_NOPUSH, dialogWidth / 130,
++                           ((f32) linesPerBox * lineHeight) / 80.0f + 0.1f, 1.0f);
+ 
+     gSPDisplayList(gDisplayListHead++, dl_draw_text_bg_box);
+     gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
+@@ -1282,6 +1840,28 @@ void render_generic_dialog_char_at_pos(struct DialogEntry *dialog, s16 x, s16 y,
+ #define Y_VAL3 16
+ #endif
+ 
++// iQue spaces dialog lines 20px apart (vs the US 16) so a 16px CJK glyph and
++// its shadow do not touch the line below. Y_VAL3 is a compile-time constant, so
++// the CN value has to be selected at each use -- from the per-dialog pitch
++// flag, not from the pack switch (see CN_DIALOG_PITCH()).
++#define CN_DIALOG_LINE_H() (CN_DIALOG_PITCH() ? 20 : Y_VAL3)
++
++// Lines one page holds. US pages break after `linesPerBox` lines
++// (`totalLines = linesPerBox + 1`, the +1 being the exclusive end); iQue keeps
++// that formula's shape but passes `linesPerBox` itself, so its pages are one
++// line shorter -- the freed line is spent on the one-line-taller box.
++//
++// `ique` is true only for the strings the cartridge supplied, never for a mod's
++// replacement: a romhack writes its own line breaks for the page length it
++// passes to smlua_text_utils_dialog_replace(), so shortening its page drops a
++// line per page for no reason (Star Road asks for 4 and got 3).
++//
++// Everything that measures "one page" must use this, not linesPerBox: the
++// scissor window (a window one line taller lets the next page slide into the
++// bottom of the box mid-scroll), the scroll distance (one line too far and the
++// text jumps back when the page flips) and the line index under the scroll.
++#define CN_DIALOG_PAGE_LINES(linesPerBox, ique) (((ique) && (linesPerBox) > 1) ? (linesPerBox) - 1 : (linesPerBox))
++
+ #ifdef VERSION_EU
+ void handle_dialog_scroll_page_state(s8 lineNum, s8 totalLines, s8 *pageState, s8 *xMatrix)
+ #else
+@@ -1299,7 +1879,7 @@ void handle_dialog_scroll_page_state(s8 lineNum, s8 totalLines, s8 *pageState, s
+ #ifdef VERSION_EU
+     gDialogY += 16;
+ #else
+-    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL3, 2 - (lineNum * Y_VAL3), 0);
++    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL3, 2 - (lineNum * CN_DIALOG_LINE_H()), 0);
+ 
+     linePos[0] = 0;
+ #endif
+@@ -1453,6 +2033,14 @@ void handle_dialog_text_and_pages(s8 colorMode, struct DialogEntry *dialog, s8 l
+ 
+     u8 *str = sOverrideDialogHookString != NULL ? sOverrideDialogHookString : segmented_to_virtual(dialog->str);
+     s8 lineNum = 1;
++    // Hoisted: the encoding cannot change mid-dialog, and sm64iquedx_is_cn_string() is
++    // a table scan that would otherwise run once per glyph below.
++    bool cn = sm64iquedx_is_cn_string(str);
++    // iQue's one-line-shorter page applies to the cartridge's own strings only:
++    // a mod passed its own linesPerBox together with its own line breaks, so its
++    // page length is not ours to shorten (see CN_DIALOG_PAGE_LINES).
++    bool cnPage = cn && !dialog->replaced;
++    (void) cnPage; // CN_DIALOG_PAGE_LINES() ignores it when the pack is compiled out
+ 
+     s8 totalLines;
+ 
+@@ -1467,12 +2055,19 @@ void handle_dialog_text_and_pages(s8 colorMode, struct DialogEntry *dialog, s8 l
+     s16 linePos = 0;
+ #endif
+ 
++    // Page length, from the same helper the window and the scroll use, so the
++    // break, the scissor and the roll can never count a different number of
++    // lines (see CN_DIALOG_PAGE_LINES).
++    //
++    // `cn` (the encoding of the string about to be drawn) rather than the pack
++    // switch: a Lua-replaced English dialog must still be paginated like
++    // vanilla, or its last line ends up alone on a second page.
+     if (gDialogBoxState == DIALOG_STATE_HORIZONTAL) {
+         // If scrolling, consider the number of lines for both
+         // the current page and the page being scrolled to.
+-        totalLines = linesPerBox * 2 + 1;
++        totalLines = CN_DIALOG_PAGE_LINES(linesPerBox, cnPage) * 2 + 1;
+     } else {
+-        totalLines = linesPerBox + 1;
++        totalLines = CN_DIALOG_PAGE_LINES(linesPerBox, cnPage) + 1;
+     }
+ 
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+@@ -1486,7 +2081,19 @@ void handle_dialog_text_and_pages(s8 colorMode, struct DialogEntry *dialog, s8 l
+ #ifdef VERSION_EU
+         gDialogY -= gDialogScrollOffsetY;
+ #else
++        // The interpolator draws between sDialogOffsetPrev and sDialogOffset,
++        // i.e. up to one logic step (linesPerBox * 2 px) ahead of the offset the
++        // scroll state machine has reached. That step does not divide a page,
++        // so on the last frame it would run past the page break and the flip
++        // would jerk the text back by the remainder. Clamping the lookahead to
++        // one page makes the final frame land exactly on the next page's first
++        // line, which is what the redraw that follows shows.
++        s32 pageHeight = CN_DIALOG_PAGE_LINES(linesPerBox, cnPage) * CN_DIALOG_LINE_H();
++
+         sDialogOffset = gDialogScrollOffsetY + dialog->linesPerBox * 2;
++        if (sDialogOffset > pageHeight) {
++            sDialogOffset = pageHeight;
++        }
+         sDialogOffsetPrev = gDialogScrollOffsetY;
+         sDialogOffsetPos = gDisplayListHead;
+         create_dl_translation_matrix(MENU_MTX_NOPUSH, 0, (f32) sDialogOffsetPrev, 0);
+@@ -1494,12 +2101,60 @@ void handle_dialog_text_and_pages(s8 colorMode, struct DialogEntry *dialog, s8 l
+     }
+ 
+ #ifndef VERSION_EU
+-    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL3, 2 - lineNum * Y_VAL3, 0);
++    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL3, 2 - lineNum * CN_DIALOG_LINE_H(), 0);
+ #endif
+ 
+     while (pageState == DIALOG_PAGE_STATE_NONE) {
++        Sm64IqueDxChar ch;
++
+         change_and_flash_dialog_text_color_lines(colorMode, lineNum);
+-        strChar = str ? str[strIdx] : DIALOG_CHAR_TERMINATOR;
++        ch = sm64iquedx_walk_char(str, strIdx, cn);
++
++        // A full-width glyph is drawn here and never reaches the switch below:
++        // the switch indexes the single-byte font tables, and a 16x16 CJK cell
++        // has its own quad and its own tile setup.
++        if (ch.kind == SM64IQUEDX_CHAR_END) {
++            pageState = DIALOG_PAGE_STATE_END;
++#ifndef VERSION_EU
++            gSPPopMatrix(gDisplayListHead++, G_MTX_MODELVIEW);
++#endif
++            break;
++        }
++
++        if (ch.kind == SM64IQUEDX_CHAR_NEWLINE) {
++            lineNum++;
++#ifdef VERSION_EU
++            handle_dialog_scroll_page_state(lineNum, totalLines, &pageState, &xMatrix);
++            gDialogX = 0;
++#else
++            handle_dialog_scroll_page_state(lineNum, totalLines, &pageState, &xMatrix, &linePos);
++#endif
++            strIdx += ch.length;
++            continue;
++        }
++
++        if (ch.kind == SM64IQUEDX_CHAR_WIDE) {
++            if (lineNum >= lowerBound && lineNum <= lowerBound + linesPerBox) {
++                if (linePos || xMatrix != 1) {
++                    create_dl_translation_matrix(
++                        MENU_MTX_NOPUSH, (f32)(gDialogCharWidths[DIALOG_CHAR_SPACE] * (xMatrix - 1)), 0, 0);
++                }
++
++                sm64iquedx_font_render_char(ch.code);
++                create_dl_translation_matrix(MENU_MTX_NOPUSH, sm64iquedx_char_width(ch.code), 0, 0);
++                xMatrix = 1;
++                linePos++;
++            }
++            strIdx += ch.length;
++            continue;
++        }
++
++        // A single-byte glyph: ASCII converted to a dialog font index, a legacy
++        // LUT code, or '?' when the atlas has no glyph for the character. From
++        // here on it is an ordinary dialog character and the vanilla switch
++        // applies unchanged.
++        strChar = ch.kind == SM64IQUEDX_CHAR_END ? DIALOG_CHAR_TERMINATOR : sm64iquedx_walk_font_index(&ch);
++        strIdx += ch.length;
+ 
+         switch (strChar) {
+             case DIALOG_CHAR_TERMINATOR:
+@@ -1701,7 +2356,7 @@ void handle_dialog_text_and_pages(s8 colorMode, struct DialogEntry *dialog, s8 l
+         }
+ #endif
+ 
+-        strIdx++;
++        // strIdx already advanced by ch.length above.
+     }
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+ 
+@@ -1733,7 +2388,24 @@ void render_dialog_triangle_choice(void) {
+         handle_menu_scrolling(MENU_SCROLL_HORIZONTAL, &gDialogLineNum, 1, 2);
+     }
+ 
+-    create_dl_translation_matrix(MENU_MTX_NOPUSH, (gDialogLineNum * X_VAL4_1) - X_VAL4_2, Y_VAL4_1 - (gLastDialogLineNum * Y_VAL4_2), 0);
++    // Choice marker geometry. iQue's CN build moves the marker a 20px line
++    // lower (Y_VAL4_2 20 vs 16) and its X term is ((n - 1) * 58) + 0; this
++    // function's folded `n * X - C` form expresses that as 58 / 58. The
++    // vertical term tracks the line pitch (a 20px page pushes the marker down
++    // by 20); the X term is part of the iQue layout proper. A Lua-replaced
++    // English dialog keeps the US 16px pitch no matter what the pack says.
++    s32 xVal4_1 = X_VAL4_1;
++    s32 xVal4_2 = X_VAL4_2;
++    s32 yVal4_2 = Y_VAL4_2;
++    if (CN_DIALOG_PITCH()) {
++        yVal4_2 = 20;
++    }
++    if (CN_DIALOG_LAYOUT()) {
++        xVal4_1 = 58;
++        xVal4_2 = 58;
++    }
++
++    create_dl_translation_matrix(MENU_MTX_NOPUSH, (gDialogLineNum * xVal4_1) - xVal4_2, Y_VAL4_1 - (gLastDialogLineNum * yVal4_2), 0);
+ 
+     if (gDialogBoxType == DIALOG_TYPE_ROTATE) {
+         gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, 255);
+@@ -1774,7 +2446,14 @@ void render_dialog_string_color(s8 linesPerBox) {
+     f32 triangleOffset = gDialogMinWidth - 143;
+     if (triangleOffset < 0) triangleOffset = 0;
+ 
+-    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL5 + triangleOffset, (linesPerBox * Y_VAL5_1) + Y_VAL5_2, 0);
++    // iQue's "next page" triangle tracks the 20px CN line pitch (-18 vs -16)
++    // so it still sits at the bottom edge of the (one line taller) CN box.
++    s32 yVal5_1 = Y_VAL5_1;
++    if (CN_DIALOG_PITCH()) {
++        yVal5_1 = -18;
++    }
++
++    create_dl_translation_matrix(MENU_MTX_PUSH, X_VAL5 + triangleOffset, (linesPerBox * yVal5_1) + Y_VAL5_2, 0);
+     create_dl_scale_matrix(MENU_MTX_NOPUSH, X_Y_VAL6, X_Y_VAL6, 1.0f);
+     create_dl_rotation_matrix(MENU_MTX_NOPUSH, -DEFAULT_DIALOG_BOX_ANGLE, 0, 0, 1.0f);
+ 
+@@ -1897,6 +2576,60 @@ void render_dialog_entries(void) {
+         return;
+     }
+ 
++    // Every geometry decision for this frame (box height, line pitch, page
++    // length, choice / next-page triangles) is derived from the two flags set
++    // below, so they are decided here, once, from the string the text renderer
++    // will draw and from whether that string is the cartridge's or a mod's.
++    // Taking them from the pack switch instead put a romhack's own English
++    // dialog in CN metrics; taking the page length from "is this UTF-8" put a
++    // romhack's Chinese-capable string in CN metrics too (Star Road's title
++    // asked for 4 lines a page and got 3).
++    // See CN_DIALOG_LAYOUT() / CN_DIALOG_PITCH() at the top of the file.
++    {
++        const u8 *layoutStr = sOverrideDialogHookString != NULL
++                            ? sOverrideDialogHookString
++                            : (const u8 *) segmented_to_virtual(dialog->str);
++        bool const layoutCn = sm64iquedx_is_cn_string(layoutStr);
++
++        // 20px spacing is needed by 16x16 CJK cells and by nothing else. A
++        // romhack's English title with vanilla star tiles is authored for 16.
++        sDialogPitchCn = layoutCn && sm64iquedx_string_has_wide(layoutStr);
++        // The shorter iQue page belongs to the cartridge's strings; a mod keeps
++        // the page length it asked for.
++        sDialogLayoutCn = layoutCn && !dialog->replaced;
++    }
++
++    // Line pitch, page length, and the same two numbers folded into the
++    // scissor / scroll arithmetic.
++    //
++    // DIAG_VAL4 exists only to turn "80 / DIAG_VAL4" into the line height:
++    // JP/SH use 80/4 = 20, US/EU use 80/5 = 16. So `rows * 80 / DIAG_VAL4` is
++    // "rows * pitch", and every window below is a count of *rows*, not of
++    // linesPerBox. Compiling for US and then drawing 20px-pitch CJK glyphs into
++    // a `linesPerBox * 16` window crops the bottom of the last line as soon as
++    // `linesPerBox > 4` -- with 5 lines the text is (5-1)*20 + 16 = 96px tall
++    // while the scissor only allows 80. That is upstream issue #2.
++    //
++    // The row count is the *page* length, not linesPerBox: iQue pages are one
++    // line shorter (see CN_DIALOG_PAGE_LINES). Using linesPerBox here builds a
++    // window/scroll one line taller than the text that flows through it, so the
++    // first line of the next page slides into the bottom of the box during the
++    // scroll and the box's lower border slices through it -- and the scroll then
++    // runs a whole line past the page break, so the text jerks backwards when
++    // the page flips.
++    //
++    // Chosen from the two per-dialog flags, like every other geometry value
++    // here: a Lua-replaced English dialog keeps the US pitch and the US window
++    // even when the pack is on, and so does a romhack title full of vanilla
++    // icon tiles.
++    s32 diagPitch = DIAG_VAL1;
++    s32 diagRowsPerBox = DIAG_VAL4;
++    s32 diagPageLines = CN_DIALOG_PAGE_LINES(dialog->linesPerBox, CN_DIALOG_LAYOUT());
++    if (CN_DIALOG_PITCH()) {
++        diagPitch = 20;
++        diagRowsPerBox = 4;
++    }
++
+ #ifdef VERSION_EU
+     gDialogX = 0;
+     gDialogY = 0;
+@@ -1945,13 +2678,15 @@ void render_dialog_entries(void) {
+         case DIALOG_STATE_HORIZONTAL:
+             gDialogScrollOffsetY += dialog->linesPerBox * 2;
+ 
+-            if (gDialogScrollOffsetY >= dialog->linesPerBox * DIAG_VAL1) {
++            // The scroll ends exactly when one page has rolled past, so the
++            // last frame is indistinguishable from the redraw of the next page.
++            if (gDialogScrollOffsetY >= diagPageLines * diagPitch) {
+                 gDialogTextPos = gLastDialogPageStrPos;
+                 gDialogBoxState = DIALOG_STATE_VERTICAL;
+                 gDialogScrollOffsetY = 0;
+             }
+ #if !defined(VERSION_JP)
+-            lowerBound = (gDialogScrollOffsetY / DIAG_VAL1) + 1;
++            lowerBound = (gDialogScrollOffsetY / diagPitch) + 1;
+ #endif
+             break;
+         case DIALOG_STATE_CLOSING:
+@@ -1986,13 +2721,13 @@ void render_dialog_entries(void) {
+     render_dialog_box_type(dialog, dialog->linesPerBox);
+ 
+ #ifdef VERSION_EU
+-    u32 scissorHeight = ensure_nonnegative((240 - dialog->width) + ((dialog->linesPerBox * 80) / DIAG_VAL4) / gDialogBoxScale);
++    u32 scissorHeight = ensure_nonnegative((240 - dialog->width) + ((diagPageLines * 80) / diagRowsPerBox) / gDialogBoxScale);
+ #else
+-    u32 scissorHeight = ensure_nonnegative(240 + ((dialog->linesPerBox * 80) / DIAG_VAL4) - dialog->width);
++    u32 scissorHeight = ensure_nonnegative(240 + ((diagPageLines * 80) / diagRowsPerBox) - dialog->width);
+ #endif
+     u32 scissorY = ensure_nonnegative(DIAG_VAL2 - dialog->width);
+     if (gOverrideDialogPos) {
+-        scissorHeight = ensure_nonnegative(((dialog->linesPerBox * 80) / DIAG_VAL4) + gDialogOverrideY + 5);
++        scissorHeight = ensure_nonnegative(((diagPageLines * 80) / diagRowsPerBox) + gDialogOverrideY + 5);
+         scissorY = ensure_nonnegative(gDialogOverrideY + 5);
+     }
+ 
+@@ -2185,6 +2920,8 @@ void do_cutscene_handler(void) {
+ 
+ // "Dear Mario" message handler
+ void print_peach_letter_message(void) {
++    // Same source as the dialog box: this prints the letter's dialog string, so
++    // it has to follow the pack table too rather than the US one.
+     struct DialogEntry *dialog = dialog_table_get(gDialogID);
+ 
+     const u8* str = sOverrideDialogHookString != NULL ? sOverrideDialogHookString : dialog->str;
+@@ -2363,16 +3100,40 @@ u8 gTextCourseArr[][7] = {
+ #else
+ #define CRS_NUM_X1 100
+ #endif
++// Column X positions for the pause menu header block.
++//
++// These are the vanilla US numbers, and that is deliberate: the official iQue
++// build (n64decomp-cn, branch "ique hotfix") uses exactly the same values for
++// its CN layout -- TXT_COURSE_X 63, CRS_NUM_X1 100, LVL_NAME_X 117,
++// TXT_STAR_X 98 -- because "关卡" is only two 16px glyphs (32px) where
++// "COURSE" is 6 narrow ones, so the wider label fits in the same slot and every
++// column to the right of it lands in the same place. Deriving the number's
++// position from the measured label width (an earlier revision did) broke the
++// "COURSE x" spacing on the *vanilla* side, because get_level_name_sm64() and
++// the ROM table disagree about which prefix to skip when the pack is off.
++//
++// The one column that genuinely differs is MYSCORE: "MY SCORE" is 8 narrow
++// glyphs (~48px) but "我的积分" is 4 full-width ones (64px), which at x=62 ends
++// at 126 and collides with the star counter at x=118. The iQue build moves it
++// to 42 for exactly that reason, so MYSCORE_X is chosen at run time below.
+ #ifdef VERSION_EU
+ #define TXT_STAR_X 89
+ #define ACT_NAME_X 107
+ #define LVL_NAME_X 108
+ #define MYSCORE_X  48
++#define TXT_COURSE_X 30
+ #else
+ #define TXT_STAR_X 98
+ #define ACT_NAME_X 116
+ #define LVL_NAME_X 117
+ #define MYSCORE_X  62
++#define TXT_COURSE_X 63
++#endif
++
++// "我的积分" is 64px wide against "MY SCORE"'s ~48px, so the vanilla x=62 runs
++// the label into the star counter at x=118. The iQue build uses 42.
++#if !defined(VERSION_EU)
++#define MYSCORE_X_CN 42
+ #endif
+ 
+ void render_pause_my_score_coins(void) {
+@@ -2387,17 +3148,58 @@ void render_pause_my_score_coins(void) {
+     };
+ #define textMyScore textMyScore[gInGameLanguage]
+ #else
+-    INGAME_TEXT_COPY(textCourse, TEXT_COURSE);
+-    INGAME_TEXT_COPY(textMyScore, TEXT_MY_SCORE);
++    INGAME_TEXT_COPY(textCourse, TEXT_COURSE, SM64IQUEDX_LABEL_COURSE);
++    INGAME_TEXT_COPY(textMyScore, TEXT_MY_SCORE, SM64IQUEDX_LABEL_MY_SCORE);
+ #endif
+-    INGAME_TEXT_COPY(textStar, TEXT_STAR);
+-    INGAME_TEXT_COPY(textUnfilledStar, TEXT_UNFILLED_STAR);
++    INGAME_TEXT_COPY(textStar, TEXT_STAR, SM64IQUEDX_LABEL_STAR);
++    INGAME_TEXT_COPY(textUnfilledStar, TEXT_UNFILLED_STAR, SM64IQUEDX_LABEL_UNFILLED_STAR);
+ 
+     u8 strCourseNum[4];
+     u8 courseIndex = gCurrCourseNum - 1;
+     u8 starIndex = clamp(gDialogCourseActNum, 1, MAX_ACTS);
+-    u8 *courseName = (u8*) get_level_name_sm64(gCurrCourseNum, gCurrLevelNum, gCurrAreaIndex, 1);
++    u8 *courseNameRaw = (u8*) get_level_name_sm64(gCurrCourseNum, gCurrLevelNum, gCurrAreaIndex, 1);
++    // Every course-name buffer carries a leading decoration that must not be
++    // drawn: the vanilla table has a 3-byte [colour][num][0x9E] prefix (hence
++    // the historic `+ 3`), and the CN table adds U+3000 + full-width number +
++    // U+3000 on top of that. This line already prints the course number, so
++    // both would show it twice.
++    //
++    // The two sources have to be chosen by the pack switch, not merged. The CN
++    // table only holds Chinese while the pack is on -- with it off,
++    // sm64iquedx_apply_text_tables() has re-pointed seg2_course_name_table back at the
++    // ROM buffers -- so running sm64iquedx_strip_course_name_decoration() on it
++    // unconditionally handed the *vanilla* buffer to the renderer without the
++    // `+ 3`, and the name was drawn with its " 1 " prefix still attached, well
++    // clear of "COURSE x". Same reason actName below branches.
++    bool cnPack = CN_TEXT_ACTIVE();
++    u8 *courseName = courseNameRaw + 3;
++    {
++        // Course names come from the CN-aware table so the pause header shows
++        // Chinese too. The bound is COURSE_MAX, not COURSE_STAGES_MAX: a bonus
++        // course is numbered past the main fifteen and still owns a slot.
++        const u8 *cnName = (cnPack && gCurrCourseNum >= COURSE_MIN && gCurrCourseNum <= COURSE_MAX)
++            ? ingame_menu_get_course_name(gCurrCourseNum) : NULL;
++        if (cnName != NULL) {
++            courseName = (u8 *)sm64iquedx_strip_course_name_decoration(cnName);
++        } else if (sm64iquedx_is_cn_string(courseNameRaw)) {
++            // A romhack's own level name: get_level_name_sm64() handed the
++            // UTF-8 text straight through (custom levels are not in the course
++            // table at all). It still carries the " N " prefix that this line
++            // prints itself, so peel it the same way -- `+ 3` above would be
++            // wrong the moment the number has two digits. This is not the text
++            // switch's business: the name is the mod's, and only the font has
++            // to be on for it to be drawn.
++            courseName = (u8 *)sm64iquedx_strip_course_name_decoration(courseNameRaw);
++        }
++    }
+     u8 *actName = (u8*) get_star_name_sm64(gCurrCourseNum, starIndex, 1);
++    if (cnPack) {
++        // Same rationale as the course name right above: the vanilla helper
++        // round-trips through the single-byte font and would turn a CN act
++        // name into spaces. NULL for slots the CN table does not cover.
++        const u8 *cnAct = ingame_menu_get_act_name(gCurrCourseNum, starIndex);
++        if (cnAct != NULL) { actName = (u8 *)cnAct; }
++    }
+     u8 starFlags;
+ 
+     starFlags = save_file_get_star_flags(gCurrSaveFileNum - 1, gCurrCourseNum - 1);
+@@ -2416,19 +3218,25 @@ void render_pause_my_score_coins(void) {
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
+     if (courseIndex < COURSE_STAGES_COUNT && save_file_get_course_star_count(gCurrSaveFileNum - 1, courseIndex) != 0) {
+-        print_generic_string(MYSCORE_X, 121, textMyScore);
++#if !defined(VERSION_EU)
++        print_generic_string(cnPack ? MYSCORE_X_CN : MYSCORE_X, 121, textMyScore);
++#endif
+     }
+ 
+     if (courseIndex < COURSE_STAGES_COUNT) {
+ #ifdef VERSION_EU
+         print_generic_string(48, 157, gTextCourseArr[gInGameLanguage]);
+ #else
+-        print_generic_string(63, 157, textCourse);
++        print_generic_string(TXT_COURSE_X, 157, textCourse);
+ #endif
+         int_to_str(gCurrCourseNum, strCourseNum);
+ #ifdef VERSION_EU
+         print_generic_string(get_string_width(gTextCourseArr[gInGameLanguage]) + 51, 157, strCourseNum);
+ #else
++        // Fixed column, exactly like vanilla and like the iQue build. Measuring
++        // the label instead ("关卡" is 32px, "COURSE" ~37px) put the number at
++        // a different place depending on the pack state, which is what made the
++        // vanilla header look mis-spaced.
+         print_generic_string(CRS_NUM_X1, 157, strCourseNum);
+ #endif
+ 
+@@ -2441,19 +3249,19 @@ void render_pause_my_score_coins(void) {
+             print_generic_string(ACT_NAME_X, 140, actName);
+         }
+ #ifndef VERSION_JP
+-        print_generic_string(LVL_NAME_X, 157, &courseName[3]);
++        print_generic_string(LVL_NAME_X, 157, courseName);
+ #endif
+     }
+ #ifndef VERSION_JP
+     else {
+ #if defined(VERSION_US) || defined(VERSION_SH)
+-        print_generic_string(94, 157, &courseName[3]);
++        print_generic_string(94, 157, courseName);
+ #elif defined(VERSION_EU)
+-        print_generic_string(get_str_x_pos_from_center(159, &courseName[3], 10.0f), 157, &courseName[3]);
++        print_generic_string(get_str_x_pos_from_center(159, courseName, 10.0f), 157, courseName);
+ #endif
+     }
+ #else
+-    print_generic_string(117, 157, &courseName[3]);
++    print_generic_string(117, 157, courseName);
+ #endif
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+ }
+@@ -2469,8 +3277,8 @@ void render_pause_my_score_coins(void) {
+ #endif
+ 
+ void render_pause_camera_options(s16 x, s16 y, s8 *index, s16 xIndex) {
+-    INGAME_TEXT_COPY(textLakituMario, TEXT_LAKITU_MARIO);
+-    INGAME_TEXT_COPY(textLakituStop, TEXT_LAKITU_STOP);
++    INGAME_TEXT_COPY(textLakituMario, TEXT_LAKITU_MARIO, SM64IQUEDX_LABEL_LAKITU_MARIO);
++    INGAME_TEXT_COPY(textLakituStop, TEXT_LAKITU_STOP, SM64IQUEDX_LABEL_LAKITU_STOP);
+ #ifdef VERSION_EU
+     u8 textNormalUpClose[][20] = {
+         { TEXT_NORMAL_UPCLOSE },
+@@ -2485,8 +3293,8 @@ void render_pause_camera_options(s16 x, s16 y, s8 *index, s16 xIndex) {
+ #define textNormalUpClose textNormalUpClose[gInGameLanguage]
+ #define textNormalFixed   textNormalFixed[gInGameLanguage]
+ #else
+-    INGAME_TEXT_COPY(textNormalUpClose, TEXT_NORMAL_UPCLOSE);
+-    INGAME_TEXT_COPY(textNormalFixed, TEXT_NORMAL_FIXED);
++    INGAME_TEXT_COPY(textNormalUpClose, TEXT_NORMAL_UPCLOSE, SM64IQUEDX_LABEL_NORMAL_UPCLOSE);
++    INGAME_TEXT_COPY(textNormalFixed, TEXT_NORMAL_FIXED, SM64IQUEDX_LABEL_NORMAL_FIXED);
+ #endif
+ 
+     handle_menu_scrolling(MENU_SCROLL_HORIZONTAL, index, 1, 2);
+@@ -2494,10 +3302,27 @@ void render_pause_camera_options(s16 x, s16 y, s8 *index, s16 xIndex) {
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
+-    print_generic_string(x + 14, y + 2, textLakituMario);
+-    print_generic_string(x + TXT1_X, y - 13, textNormalUpClose);
+-    print_generic_string(x + 124, y + 2, textLakituStop);
+-    print_generic_string(x + TXT2_X, y - 13, textNormalFixed);
++    // The US layout is two stacked rows per column: "LAKITU MARIO" over
++    // "NORMALUPCLOSE", "LAKITU STOP" over "NORMALFIXED". That only works
++    // because the rows are 15px apart and the glyphs are 8px tall. The Chinese
++    // labels are 16px tall, so the same rows overlap by a pixel and, worse,
++    // "跟随马力欧" (5 full-width glyphs = 80px) sits almost exactly on top of
++    // "特写镜头" (4 glyphs = 64px) at the same X -- the pair renders as one
++    // illegible smear and reads as "the sub-labels are missing".
++    //
++    // The official iQue build drops the LAKITU row entirely and keeps only the
++    // two real choices, on one line (n64decomp-cn, "ique hotfix",
++    // src/game/ingame_menu.c has an explicit #ifdef VERSION_CN branch doing
++    // exactly this). Follow it: one row, the two options.
++    if (CN_TEXT_ACTIVE()) {
++        print_generic_string(x + 14, y + 2, textNormalUpClose);
++        print_generic_string(x + 124, y + 2, textNormalFixed);
++    } else {
++        print_generic_string(x + 14, y + 2, textLakituMario);
++        print_generic_string(x + TXT1_X, y - 13, textNormalUpClose);
++        print_generic_string(x + 124, y + 2, textLakituStop);
++        print_generic_string(x + TXT2_X, y - 13, textNormalFixed);
++    }
+ 
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+     create_dl_translation_matrix(MENU_MTX_PUSH, ((index[0] - 1) * xIndex) + x, y + Y_VAL7, 0);
+@@ -2524,8 +3349,15 @@ void render_pause_camera_options(s16 x, s16 y, s8 *index, s16 xIndex) {
+ #endif
+ 
+ void render_pause_course_options(s16 x, s16 y, s8 *index, s16 yIndex) {
+-    u8 TEXT_EXIT_TO_CASTLE[16] = { DIALOG_CHAR_TERMINATOR };
+-    convert_string_ascii_to_sm64(TEXT_EXIT_TO_CASTLE, "EXIT TO CASTLE", false);
++    // "EXIT TO CASTLE" has no TEXT_* constant in the vanilla ROM -- it was
++    // built on the stack with the ASCII converter, which cannot emit the
++    // two-byte CN encoding. Route it through the label table so it gets a
++    // translation; the vanilla ASCII buffer stays as the fallback.
++    u8 textExitToCastleVanilla[16] = { DIALOG_CHAR_TERMINATOR };
++    convert_string_ascii_to_sm64(textExitToCastleVanilla, "EXIT TO CASTLE", false);
++    const u8 *textExitToCastle = sm64iquedx_label_get(SM64IQUEDX_LABEL_EXIT_TO_CASTLE)
++        ? sm64iquedx_label_get(SM64IQUEDX_LABEL_EXIT_TO_CASTLE)
++        : (const u8 *)textExitToCastleVanilla;
+ 
+ #ifdef VERSION_EU
+     u8 textContinue[][10] = {
+@@ -2548,9 +3380,9 @@ void render_pause_course_options(s16 x, s16 y, s8 *index, s16 yIndex) {
+ #define textExitCourse   textExitCourse[gInGameLanguage]
+ #define textCameraAngleR textCameraAngleR[gInGameLanguage]
+ #else
+-    INGAME_TEXT_COPY(textContinue, TEXT_CONTINUE);
+-    INGAME_TEXT_COPY(textExitCourse, TEXT_EXIT_COURSE);
+-    INGAME_TEXT_COPY(textCameraAngleR, TEXT_CAMERA_ANGLE_R);
++    INGAME_TEXT_COPY(textContinue, TEXT_CONTINUE, SM64IQUEDX_LABEL_CONTINUE);
++    INGAME_TEXT_COPY(textExitCourse, TEXT_EXIT_COURSE, SM64IQUEDX_LABEL_EXIT_COURSE);
++    INGAME_TEXT_COPY(textCameraAngleR, TEXT_CAMERA_ANGLE_R, SM64IQUEDX_LABEL_CAMERA_ANGLE_R);
+ #endif
+ 
+     handle_menu_scrolling(MENU_SCROLL_VERTICAL, index, 1, 4);
+@@ -2559,14 +3391,19 @@ void render_pause_course_options(s16 x, s16 y, s8 *index, s16 yIndex) {
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
+     print_generic_string(x + 10, y - 2, textContinue);
+-    print_generic_string(x + 10, y - 17, textExitCourse);
+-    print_generic_string(x + 10, y - 32, TEXT_EXIT_TO_CASTLE);
++    // CN labels are 16px tall, so the vanilla 15px pitch leaves no gap
++    // between rows. Follow the CN line step once the labels come from the
++    // iQue table.
++    s16 const step = sm64iquedx_is_cn_string(textContinue) ? CN_LINE_STEP : 15;
++    print_generic_string(x + 10, y - 2 - step, textExitCourse);
++    print_generic_string(x + 10, y - 2 - 2 * step, textExitToCastle);
+ 
+     if (index[0] != 4) {
+-        print_generic_string(x + 10, y - 47, textCameraAngleR);
++        print_generic_string(x + 10, y - 2 - 3 * step, textCameraAngleR);
+         gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+ 
+-        create_dl_translation_matrix(MENU_MTX_PUSH, x - X_VAL8, (y - ((index[0] - 1) * yIndex)) - Y_VAL8, 0);
++        // The pointer follows the same pitch as the rows above.
++        create_dl_translation_matrix(MENU_MTX_PUSH, x - X_VAL8, (y - ((index[0] - 1) * step)) - Y_VAL8, 0);
+ 
+         gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+         gSPDisplayList(gDisplayListHead++, dl_draw_triangle);
+@@ -2630,12 +3467,83 @@ void highlight_last_course_complete_stars(void) {
+     gDialogLineNum = courseDone;
+ }
+ 
++// iQue's own title strings for the coloured HUD font, byte-for-byte from
++// include/text_strings.h.in of the official CN decomp.
++//
++// These are single-byte codes into data/hud_glyphs.h and have nothing to do
++// with the two-byte CN token encoding the rest of this file walks. The 0xFE
++// bytes are the iQue line break, 0xFF terminates.
++//
++// The blank codes matter: iQue pads every title to a fixed 6-glyph line, and
++// four of TEXT_PAUSE's twelve codes (0x86, 0x88, 0x8F, 0x91) are fully
++// transparent cells that exist only to place the two characters. sm64iquedx_draw_hud_title()
++// draws them as nothing and still advances 16px, which reproduces iQue's spacing
++// exactly -- dropping them instead would shift "停" 32px to the left.
++// iQue's own title strings for the coloured HUD font.
++//
++// The byte sequences are verbatim from include/text_strings.h.in in the official
++// CN decomp, including the 0xFE line break: iQue really does draw these over
++// TWO lines, because the English titles they replaced ("SAVE AND" / "CONTINUE")
++// were two lines long and the layout had to keep matching.
++//
++// The codes are single bytes indexing data/hud_glyphs.h and have nothing to
++// do with the two-byte CN token encoding the rest of this file walks.
++//
++// Why the two lines are NOT identical: line 1 holds full-width 16px cells,
++// while line 2 holds half-width ~8px cells (their ink sits in one half of the
++// 16px cell). print_hud_lut_string() advances 16px for every code >= 0x3A
++// regardless, so line 2 renders as narrow glyphs with wide gaps. That looks
++// broken but it is what the hardware does; do not "fix" the advance per glyph,
++// or line 1 stops lining up too.
++//
++// The blank codes are load-bearing: iQue pads every title to a fixed 6-glyph
++// line, and four of TEXT_PAUSE's twelve codes (0x86, 0x88, 0x8F, 0x91) are
++// fully transparent cells that exist only to position the characters.
++// sm64iquedx_draw_hud_title() draws them as nothing and still advances 16px -- dropping
++// them would shift "停" 32px to the left.
++#define CN_HUD_STR_PAUSE   0x86, 0x87, 0x8A, 0x8B, 0x8E, 0x8F, 0xFE, 0x88, 0x89, 0x8C, 0x8D, 0x90, 0x91, 0xFF
++#define CN_HUD_STR_HI_SCORE 0x6A, 0x6B, 0x6E, 0x6F, 0x72, 0x73, 0xFE, 0x6C, 0x6D, 0x70, 0x71, 0x74, 0x75, 0xFF
++#define CN_HUD_STR_CONGRAT  0x3A, 0x3B, 0x3E, 0x3F, 0x42, 0x43, 0xFE, 0x3C, 0x3D, 0x40, 0x41, 0x44, 0x45, 0xFF
++
++// Placement, taken from the official decomp's own VERSION_CN branches
++// (src/game/ingame_menu.c):
++//     #elif defined(VERSION_CN)  TXT_HISCORE_X 109  TXT_HISCORE_Y 26
++//                               TXT_CONGRATS_X 100 TXT_CONGRATS_Y 62
++//     #elif defined(VERSION_CN)  PAUSE_X 123
++// These are NOT the US numbers this file compiles with (HISCORE 109/36,
++// CONGRATS 70/67, PAUSE_X 123): the coloured CN titles are a different size, so
++// iQue moved them. Since we build the US baseline those #elifs are unreachable,
++// hence the explicit CN_* copies. They are only read inside a CN_TEXT_ACTIVE()
++// gate, so the vanilla path keeps its own constants.
++//
++// iQue anchors both lines at this single x (print_hud_lut_string does
++// "curX -= xOffset" on 0xFE), so these are left edges, not centres. Do not
++// substitute a centring calculation: the left-aligned origin is what puts the
++// glyphs where iQue does.
++#define CN_HUD_HISCORE_X 109
++#define CN_HUD_HISCORE_Y 26
++#define CN_HUD_CONGRATS_X 100
++#define CN_HUD_CONGRATS_Y 62
++#define CN_HUD_PAUSE_X 113
++#define CN_HUD_PAUSE_Y 81
++
+ void print_hud_pause_colorful_str(void) {
+-    INGAME_TEXT_COPY(textPause, TEXT_PAUSE);
++    INGAME_TEXT_COPY(textPause, TEXT_PAUSE, SM64IQUEDX_LABEL_PAUSE);
+ 
+     gSPDisplayList(gDisplayListHead++, dl_rgba16_text_begin);
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
++    if (CN_TITLES_ACTIVE()) {
++        // The coloured HUD font, not the IA8 dialog font. This is the whole point
++        // of the iQue release's title and it cannot be reproduced by tinting the
++        // monochrome glyphs: the two are different designs (IoU between the
++        // coloured cells and data/glyphs.h peaks at 0.43).
++        static const u8 sPause[] = { CN_HUD_STR_PAUSE };
++        sm64iquedx_draw_hud_title(CN_HUD_PAUSE_X, CN_HUD_PAUSE_Y, sPause);
++        gSPDisplayList(gDisplayListHead++, dl_rgba16_text_end);
++        return;
++    }
++
+ #ifdef VERSION_EU
+     print_hud_lut_string(HUD_LUT_GLOBAL, get_str_x_pos_from_center_scale(
+                          SCREEN_WIDTH / 2, textPause, 12.0f), 81, textPause);
+@@ -2651,7 +3559,7 @@ void render_pause_castle_course_stars(s16 x, s16 y, s16 fileNum, s16 courseNum)
+ 
+     u8 str[COURSE_STAGES_COUNT * 2];
+ 
+-    INGAME_TEXT_COPY(textStar, TEXT_STAR);
++    INGAME_TEXT_COPY(textStar, TEXT_STAR, SM64IQUEDX_LABEL_STAR);
+ 
+     u8 starFlags = save_file_get_star_flags(fileNum, courseNum);
+     u16 starCount = save_file_get_course_star_count(fileNum, courseNum);
+@@ -2686,12 +3594,51 @@ void render_pause_castle_course_stars(s16 x, s16 y, s16 fileNum, s16 courseNum)
+     print_generic_string(x + 14, y + 13, str);
+ }
+ 
++// What to hand the course-name renderer in the castle course list.
++//
++// This screen has NO column of its own for the course number: the number has to
++// be part of the string that gets drawn. Upstream therefore does not read the
++// course-name table here at all -- it calls get_level_name_sm64(), which formats
++// " N <name>" itself (level_info.c). The table entry alone cannot be used:
++//
++//   vanilla ROM      9E 01 9E "BOB-OMB BATTLEFIELD"   ->  " 1 BOB-OMB ..."
++//   CN pack          " 1 " + "　1　" + 中文名          ->  two number layers
++//   romhack replacement                                  ->  NO number at all
++//
++// The last line is the "关卡名前面缺了数字" bug. smlua_text_utils_course_acts_replace()
++// drops the first three characters of the name a mod supplies -- Star Road writes
++// " 1 BOB-OMB ISLANDS" and the table gets "BOB-OMB ISLANDS" -- because upstream
++// re-adds the number through get_level_name_sm64(). Our CN work replaced that
++// upstream call with a direct table read (get_level_name_ascii() deliberately
++// reads the vanilla mirror, so it cannot return Chinese), which silently threw
++// the number away for every mod.
++//
++// So the source is chosen by who owns the table slot, not by the encoding:
++//   * our own CN buffer -> drop only the loader's synthetic 3-byte prefix, the
++//     cartridge's own " N " stays and supplies the number;
++//   * anything else (vanilla, or a mod's heap string) -> upstream's helper,
++//     which rebuilds " N <name>" in whichever encoding that name uses;
++//   * secret / castle / flag rows -> no number to show, keep the historic `+3`
++//     that drops the three leading blank glyphs.
++static const u8 *pause_castle_course_name_arg(const u8 *courseName) {
++    if (gDialogLineNum < 0 || gDialogLineNum >= COURSE_STAGES_COUNT) {
++        return sm64iquedx_is_cn_string(courseName) ? courseName + 3 : courseName;
++    }
++
++    if (CN_TEXT_ACTIVE() && sm64iquedx_rom_name_contains(courseName)) {
++        return courseName + 3;
++    }
++
++    s16 courseNum = (s16) (gDialogLineNum + 1);
++    return get_level_name_sm64(courseNum, get_level_num_from_course_num(courseNum), 1, 1);
++}
++
+ void render_pause_castle_main_strings(s16 x, s16 y) {
+ #ifdef VERSION_EU
+     u8 textCoin[] = { TEXT_COIN };
+     u8 textX[] = { TEXT_VARIABLE_X };
+ #else
+-    INGAME_TEXT_COPY(textCoin, TEXT_COIN_X);
++    INGAME_TEXT_COPY(textCoin, TEXT_COIN_X, SM64IQUEDX_LABEL_COIN_X);
+ #endif
+ 
+     u8 strVal[8];
+@@ -2725,12 +3672,15 @@ void render_pause_castle_main_strings(s16 x, s16 y) {
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
+-    u8 courseNum = gDialogLineNum + 1;
+-    const u8 *courseName = (
+-        gDialogLineNum == COURSE_STAGES_COUNT ?
+-        ((const u8 **) get_course_name_table())[COURSE_MAX] : // Castle secret stars
+-        get_level_name_sm64(courseNum, get_level_num_from_course_num(courseNum), 1, 1)
+-    );
++    // Same rationale as render_pause_castle_main_strings_extended(): pull the
++    // name from the (CN-aware) course table rather than round-tripping it
++    // through the vanilla single-byte ASCII helpers.
++    const u8 *courseName;
++    {
++        void **courseNameTbl = get_course_name_table();
++        s32 slot = (gDialogLineNum == COURSE_STAGES_COUNT) ? COURSE_MAX : gDialogLineNum;
++        courseName = segmented_to_virtual(courseNameTbl[slot]);
++    }
+ 
+     if (gDialogLineNum < COURSE_STAGES_COUNT) {
+         render_pause_castle_course_stars(x, y, gCurrSaveFileNum - 1, gDialogLineNum);
+@@ -2744,23 +3694,126 @@ void render_pause_castle_main_strings(s16 x, s16 y) {
+         print_generic_string(x - 17, y + 30, courseName);
+ #endif
+     } else {
+-        INGAME_TEXT_COPY(textStarX, TEXT_STAR_X);
++        INGAME_TEXT_COPY(textStarX, TEXT_STAR_X, SM64IQUEDX_LABEL_STAR_X);
+         print_generic_string(x + 40, y + 13, textStarX);
+         int_to_str(save_file_get_total_star_count(gCurrSaveFileNum - 1, COURSE_BONUS_STAGES - 1, COURSE_MAX - 1), strVal);
+         print_generic_string(x + 60, y + 13, strVal);
+ #ifdef VERSION_EU
+-        print_generic_string(get_str_x_pos_from_center(x + 51, courseName, 10.0f), y + 30, courseName);
++        print_generic_string(get_str_x_pos_from_center(x + 51, courseName + 3, 10.0f), y + 30, courseName + 3);
+ #endif
+     }
+ 
+ #ifndef VERSION_EU
+-    print_generic_string(x - 9, y + 30, courseName);
++    // Upstream draws the entry whole at x - 9. The string must carry its own
++    // course number -- this screen has no separate number column; see
++    // pause_castle_course_name_arg() for how that number is sourced.
++    print_generic_string(x - 9, y + 30, pause_castle_course_name_arg(courseName));
+ #endif
+ 
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+ }
+ 
+ #define INDEX_CASTLE_STARS (COURSE_COUNT)
++
++// Returns the CN-aware course name for a 1-based course number, taken straight
++// from the (already pack-switched) course name table. Every entry carries the
++// vanilla 3-byte [colour][num][0x9E] prefix, so callers that want bare text add
++// + 3.
++//
++// Do NOT route this through get_level_name_sm64(): that helper round-trips
++// through convert_string_sm64_to_ascii()/convert_string_ascii_to_sm64(), which
++// only understand the vanilla single-byte font. CN course names came back as
++// spaces or raw bytes, which is why vanilla-looking glyphs kept showing up.
++// Strips the decoration the official iQue course names carry at their front:
++// the vanilla 3-byte [colour][num][0x9E] prefix, then the iQue "　１　" --
++// spaces and the course number -- in front of the name itself.
++//
++// Since names are UTF-8 (see sm64iquedx_unicode.h) both halves of that
++// decoration have collapsed to plain ASCII: `FF 9E 00 01 FF 9E` became
++// " 1 ", i.e. a run of spaces, a run of digits and another run of spaces. So
++// the strip is a character scan, not a token walk -- the iQue-byte version of
++// this function silently stopped matching the moment the loader started
++// emitting UTF-8, and every screen that prints the course number of its own
++// (the pause header, the course-clear banner) drew it twice.
++//
++// ★ There are TWO decorations in the buffer, not one. build_names() in
++// sm64iquedx_rom.c synthesizes a " N " prefix, and the cartridge's own names
++// already start with [FF 9E][00 0N][FF 9E], which converts to a second " N ".
++// So the buffer reads " 2 " + " 2 " + "嘘嘘要塞". A single pass removed one
++// layer and left the second, which is why the pause header read "关卡 2 2
++// 嘘嘘要塞" (2026-11-14). The loop below peels every layer, and the pass count
++// is bounded so a malformed name cannot spin.
++//
++// It takes the *base* pointer, so it removes the decoration of a name that
++// still carries its prefix. Callers that already added +3 get their string
++// back unchanged, because a bare name has no leading digits.
++// Peel ONE decoration layer: [spaces][digits][spaces]. Returns the pointer just
++// past it, or `name` itself when there is nothing to peel.
++//
++// The "no digits" case still reports the move when the string merely starts
++// with blanks (the secret-star slots indent with spaces only); the caller's
++// loop then peels nothing more, because a bare name has no leading blanks left.
++static const u8 *sm64iquedx_peel_one_decoration(const u8 *name) {
++    const u8 *p = name;
++    const u8 *digits;
++    const u8 *afterDigits;
++
++    while (*p == ' ') {
++        p++;
++    }
++
++    digits = p;
++    while (*p >= '0' && *p <= '9') {
++        p++;
++    }
++
++    if (p == digits) {
++        return p;
++    }
++
++    afterDigits = p;
++    while (*p == ' ') {
++        p++;
++    }
++
++    // Require the trailing run: a name that merely starts with a digit
++    // ("10 Coins Star" style) must not lose it.
++    if (p == afterDigits) {
++        return name;
++    }
++
++    return p;
++}
++
++const u8 *ingame_menu_get_course_name(s32 courseNum) {
++    void **courseNameTbl = get_course_name_table();
++    s32 slot = courseNum - 1;
++
++    if (slot < 0 || slot >= INDEX_CASTLE_STARS) {
++        return NULL;
++    }
++    return segmented_to_virtual(courseNameTbl[slot]);
++}
++
++// Returns the CN-aware act (star) name for a 1-based course number and 1-based
++// star number, taken straight from the (already pack-switched) act name table.
++// Unlike course names, act names carry no 3-byte prefix. Returns NULL when the
++// slot is out of range (e.g. the 100-coin / secret star rows), so callers can
++// fall back to the vanilla-generated string.
++const u8 *ingame_menu_get_act_name(s32 courseNum, s32 starNum) {
++    s32 courseIdx = courseNum - 1; // COURSE_BOB == 1 -> row 0
++    s32 actIdx = starNum - 1;
++
++    if (courseIdx < 0 || courseIdx >= COURSE_STAGES_MAX) {
++        return NULL;
++    }
++    if (actIdx < 0 || actIdx >= MAX_ACTS) {
++        return NULL;
++    }
++
++    void **actNameTbl = get_act_name_table();
++    return segmented_to_virtual(actNameTbl[courseIdx * MAX_ACTS + actIdx]);
++}
+ #define INDEX_FLAGS (COURSE_COUNT + 1)
+ #define INDEX_MIN (-1)
+ #define INDEX_MAX (INDEX_FLAGS + 1)
+@@ -2785,11 +3838,27 @@ static u32 pause_castle_get_stars(s32 index) {
+     return 0;
+ }
+ 
++
++
+ static void render_pause_castle_course_name(const u8 *courseName, s16 x, s16 y) {
+     s16 width = 0;
++    bool cn = sm64iquedx_is_cn_string(courseName);
+ #ifndef VERSION_JP
+-    for (const u8 *c = courseName; *c != DIALOG_CHAR_TERMINATOR; c++) {
+-        width += gDialogCharWidths[*c];
++    // Walk characters so a 16px CJK cell is measured once, and so a mixed
++    // "Course 3 雪人王国" string gets one width per character.
++    {
++        s32 pos = 0;
++        for (s32 cap = 0; cap < 1024; cap++) {
++            Sm64IqueDxChar ch = sm64iquedx_walk_char(courseName, pos, cn);
++
++            if (ch.kind == SM64IQUEDX_CHAR_END) {
++                break;
++            }
++            if (ch.kind != SM64IQUEDX_CHAR_NEWLINE) {
++                width += (s16) sm64iquedx_char_width_of(&ch, gDialogCharWidths);
++            }
++            pos += ch.length;
++        }
+     }
+ #endif
+     print_generic_string(x - width / 2, y, courseName);
+@@ -2853,7 +3922,7 @@ static void render_pause_castle_course_stars_extended(s16 x, s16 y) {
+ 
+     // Render the 100 coins star next to the coin counter for main courses
+     if (isMainCourse && (stars & 0x40)) {
+-        INGAME_TEXT_COPY(textStar, TEXT_STAR);
++        INGAME_TEXT_COPY(textStar, TEXT_STAR, SM64IQUEDX_LABEL_STAR);
+         print_generic_string(x + 89, y - 5, textStar);
+     }
+ 
+@@ -2894,18 +3963,29 @@ void render_pause_castle_main_strings_extended(s16 x, s16 y) {
+     gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+     gDPSetEnvColor(gDisplayListHead++, 255, 255, 255, gDialogTextAlpha);
+ 
+-    u8 courseNum = gDialogLineNum + 1;
+-    const u8 *courseName = (
+-        gDialogLineNum >= INDEX_CASTLE_STARS ?
+-        ((const u8 **) get_course_name_table())[COURSE_MAX] : // Castle secret stars
+-        get_level_name_sm64(courseNum, get_level_num_from_course_num(courseNum), 1, 1)
+-    );
++    // Take the name straight from the course name table. Going through
++    // get_level_name_sm64() here used to round-trip the text through
++    // convert_string_sm64_to_ascii() -> convert_string_ascii_to_sm64(), which
++    // only understands the vanilla single-byte font: CN course names came back
++    // as runs of spaces / raw bytes and the renderer then produced garbage.
++    //
++    // The table is already switched by sm64iquedx_apply_text_tables(), so this returns CN
++    // text when the pack is on and the vanilla ROM string when it is off. Only
++    // our own CN buffers are drawn as-is: a mod's replacement has no course
++    // number at all, so pause_castle_course_name_arg() sends those (and the
++    // pack-off vanilla entries) back through get_level_name_sm64().
++    const u8 *courseName;
++    {
++        void **courseNameTbl = get_course_name_table();
++        s32 slot = (gDialogLineNum >= INDEX_CASTLE_STARS) ? COURSE_MAX : gDialogLineNum;
++        courseName = segmented_to_virtual(courseNameTbl[slot]);
++    }
+ 
+     // Main courses (0-14)
+     if (gDialogLineNum < COURSE_STAGES_COUNT) {
+-        INGAME_TEXT_COPY(textCoin, TEXT_COIN_X);
++        INGAME_TEXT_COPY(textCoin, TEXT_COIN_X, SM64IQUEDX_LABEL_COIN_X);
+         u8 textCoinCount[8];
+-        render_pause_castle_course_name(courseName, 160, y + 30);
++        render_pause_castle_course_name(pause_castle_course_name_arg(courseName), 160, y + 30);
+         render_pause_castle_course_stars_extended(x + 20, y);
+         print_generic_string(x + 54, y - 5, textCoin);
+         int_to_str(save_file_get_course_coin_score(gCurrSaveFileNum - 1, gDialogLineNum), textCoinCount);
+@@ -2920,7 +4000,7 @@ void render_pause_castle_main_strings_extended(s16 x, s16 y) {
+ 
+     // Castle stars (25)
+     else if (gDialogLineNum == INDEX_CASTLE_STARS) {
+-        INGAME_TEXT_COPY(textStar, TEXT_STAR_X);
++        INGAME_TEXT_COPY(textStar, TEXT_STAR_X, SM64IQUEDX_LABEL_STAR_X);
+         u8 textStarCount[8];
+         render_pause_castle_course_name(courseName + 3, 160, y + 30);
+         print_generic_string(x + 60, y + 13, textStar);
+@@ -3093,8 +4173,8 @@ void print_hud_course_complete_string(s8 str) {
+         { TEXT_HUD_CONGRATULATIONS_DE }
+     };
+ #else
+-    INGAME_TEXT_COPY(textHiScore, TEXT_HUD_HI_SCORE);
+-    INGAME_TEXT_COPY(textCongratulations, TEXT_HUD_CONGRATULATIONS);
++    INGAME_TEXT_COPY(textHiScore, TEXT_HUD_HI_SCORE, SM64IQUEDX_LABEL_HUD_HI_SCORE);
++    INGAME_TEXT_COPY(textCongratulations, TEXT_HUD_CONGRATULATIONS, SM64IQUEDX_LABEL_HUD_CONGRATULATIONS);
+ #endif
+ 
+     u8 colorFade = sins(gDialogColorFadeTimer) * 50.0f + 200.0f;
+@@ -3103,6 +4183,12 @@ void print_hud_course_complete_string(s8 str) {
+     gDPSetEnvColor(gDisplayListHead++, colorFade, colorFade, colorFade, 255);
+ 
+     if (str == HUD_PRINT_HISCORE) {
++        if (CN_TITLES_ACTIVE()) {
++            static const u8 sHiScore[] = { CN_HUD_STR_HI_SCORE };
++            sm64iquedx_draw_hud_title(CN_HUD_HISCORE_X, CN_HUD_HISCORE_Y, sHiScore);
++            gSPDisplayList(gDisplayListHead++, dl_rgba16_text_end);
++            return;
++        }
+ #ifdef VERSION_EU
+         print_hud_lut_string(HUD_LUT_GLOBAL, get_str_x_pos_from_center_scale(160, textHiScore[gInGameLanguage], 12.0f),
+                   36, textHiScore[gInGameLanguage]);
+@@ -3110,6 +4196,12 @@ void print_hud_course_complete_string(s8 str) {
+         print_hud_lut_string(HUD_LUT_GLOBAL, TXT_HISCORE_X, TXT_HISCORE_Y, textHiScore);
+ #endif
+     } else { // HUD_PRINT_CONGRATULATIONS
++        if (CN_TITLES_ACTIVE()) {
++            static const u8 sCongrats[] = { CN_HUD_STR_CONGRAT };
++            sm64iquedx_draw_hud_title(CN_HUD_CONGRATS_X, CN_HUD_CONGRATS_Y, sCongrats);
++            gSPDisplayList(gDisplayListHead++, dl_rgba16_text_end);
++            return;
++        }
+ #ifdef VERSION_EU
+         print_hud_lut_string(HUD_LUT_GLOBAL, get_str_x_pos_from_center_scale(160, textCongratulations[gInGameLanguage], 12.0f),
+                   67, textCongratulations[gInGameLanguage]);
+@@ -3210,9 +4302,9 @@ void render_course_complete_lvl_info_and_hud_str(void) {
+     u8 textSymStar[] = { GLYPH_STAR, GLYPH_SPACE };
+ #define textCourse gTextCourseArr[gInGameLanguage]
+ #else
+-    INGAME_TEXT_COPY(textCourse, TEXT_COURSE);
+-    INGAME_TEXT_COPY(textCatch, TEXT_CATCH); // unused in US
+-    INGAME_TEXT_COPY(textClear, TEXT_CLEAR);
++    INGAME_TEXT_COPY(textCourse, TEXT_COURSE, SM64IQUEDX_LABEL_COURSE);
++    INGAME_TEXT_COPY_UNUSED(textCatch, TEXT_CATCH, SM64IQUEDX_LABEL_CATCH); // unused in US
++    INGAME_TEXT_COPY(textClear, TEXT_CLEAR, SM64IQUEDX_LABEL_CLEAR);
+     u8 textSymStar[] = { GLYPH_STAR, GLYPH_SPACE };
+ #endif
+     u8 *name;
+@@ -3224,6 +4316,13 @@ void render_course_complete_lvl_info_and_hud_str(void) {
+         play_star_fanfare_and_flash_hud(1, 1 << (gLastCompletedStarNum - 1));
+ 
+         name = (u8*) get_star_name_sm64(gLastCompletedCourseNum, gLastCompletedStarNum, 1);
++        // Prefer the CN-aware act name when available. get_star_name_sm64()
++        // round-trips through the vanilla single-byte font, so CN act names
++        // would degrade to spaces.
++        if (CN_TEXT_ACTIVE()) {
++            const u8 *cnName = ingame_menu_get_act_name(gLastCompletedCourseNum, gLastCompletedStarNum);
++            if (cnName != NULL) { name = (u8 *)cnName; }
++        }
+ 
+         gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+         int_to_str(gLastCompletedCourseNum, strCourseNum);
+@@ -3236,6 +4335,17 @@ void render_course_complete_lvl_info_and_hud_str(void) {
+         gSPDisplayList(gDisplayListHead++, dl_ia_text_end);
+     } else if ((gLastCompletedCourseNum == COURSE_BITDW || gLastCompletedCourseNum == COURSE_BITFS) && gLastCollectedStarOrKey == 1) {
+         name = (u8*) get_level_name_sm64(gLastCompletedCourseNum, gCurrLevelNum, gCurrAreaIndex, 1) + 3;
++        // When the CN text pack is active the course name table already holds
++        // iQue names, so prefer it over the vanilla name returned above. Hand
++        // the *base* pointer to sm64iquedx_strip_course_name_decoration() rather than
++        // `+ 3`: the iQue buffer carries "　N　" (U+3000 + full-width number +
++        // U+3000) on top of the vanilla prefix, and this screen prints the
++        // course number of its own right next to the name -- exactly like the
++        // pause header. Stripping it keeps that number from showing twice.
++        if (CN_TEXT_ACTIVE()) {
++            const u8 *cnName = ingame_menu_get_course_name(gLastCompletedCourseNum);
++            if (cnName != NULL) { name = (u8 *)sm64iquedx_strip_course_name_decoration(cnName); }
++        }
+         gSPDisplayList(gDisplayListHead++, dl_ia_text_begin);
+         gDPSetEnvColor(gDisplayListHead++, 0, 0, 0, gDialogTextAlpha);
+ #ifdef VERSION_EU
+@@ -3257,6 +4367,13 @@ void render_course_complete_lvl_info_and_hud_str(void) {
+         return;
+     } else {
+         name = (u8*) get_level_name_sm64(gLastCompletedCourseNum, gLastCompletedStarNum, gCurrAreaIndex, 1) + 3;
++        // Same CN-preference as above (secret star / bonus course names), and
++        // the same decoration strip: this branch also prints the course number
++        // separately, so the name must not carry its own copy.
++        if (CN_TEXT_ACTIVE()) {
++            const u8 *cnName = ingame_menu_get_course_name(gLastCompletedCourseNum);
++            if (cnName != NULL) { name = (u8 *)sm64iquedx_strip_course_name_decoration(cnName); }
++        }
+         print_hud_course_complete_coins(118, 103);
+         play_star_fanfare_and_flash_hud(1, 1 << (gLastCompletedStarNum - 1));
+     }
+@@ -3336,10 +4453,10 @@ void render_save_confirmation(s16 x, s16 y, s8 *index, s16 sp6e)
+ #define textContinueWithoutSave textContinueWithoutSaveArr[gInGameLanguage]
+     s16 xOffset = get_str_x_pos_from_center(160, textContinueWithoutSaveArr[gInGameLanguage], 12.0f);
+ #else
+-    INGAME_TEXT_COPY(textSaveAndContinue, TEXT_SAVE_AND_CONTINUE);
++    INGAME_TEXT_COPY(textSaveAndContinue, TEXT_SAVE_AND_CONTINUE, SM64IQUEDX_LABEL_SAVE_AND_CONTINUE);
+     //u8 textSaveAndQuit[] = { TEXT_SAVE_AND_QUIT };
+     //u8 textSaveExitGame[] = { TEXT_SAVE_EXIT_GAME };
+-    INGAME_TEXT_COPY(textContinueWithoutSave, TEXT_CONTINUE_WITHOUT_SAVING);
++    INGAME_TEXT_COPY(textContinueWithoutSave, TEXT_CONTINUE_WITHOUT_SAVING, SM64IQUEDX_LABEL_CONTINUE_WITHOUT_SAVING);
+ #endif
+ 
+     handle_menu_scrolling(MENU_SCROLL_VERTICAL, index, 1, 2); // decreased to '2' to prevent Exit Game

@@ -1,12 +1,13 @@
-# 补丁基线
+# 补丁基线与发布版本。
 #
-# 这里的键值被 install.sh 直接读取（`key = value`），改上游只要改这个文件。
-# 注意 `repo` 与 `cn-repo` 只差前缀，读取时按行首锚定，不会互相命中。
+# 这里的 commit 记录当前补丁集生成时所用的上游基线，供对照参考。
+# 安装器不检查上游版本：它只确认目标目录是 sm64coopdx 源码树，
+# 版本漂移由补丁应用分级、markers 幂等判定和失败后的人工合并指引兜住。
 
 # 原版 CoopDX / Super Mario 64 Co-op Deluxe        - main v1.5.1
 repo   = https://github.com/coop-deluxe/sm64coopdx
 commit = 8cd6e5977d9f920d51ca71f2c61801d019ed79c6
-# 打包用的版本号（Debian control / rpm spec / PKGBUILD 的默认值都从这里对齐）
+# 发布版本号。
 version = 1.5.1
 
 # Android Port by ManisCat2
@@ -19,7 +20,6 @@ cn-commit = 110b96d59b775bbd7ae367444ad0df2d30aa5d49
 android-cn-repo = https://github.com/Shangshanruo666/sm64coopdx-Chinese-Android
 android-cn-commit = fba3a7470d00c5e8f40ebdc9d051003bbed65882
 
-# 扩展
-# 上善若的 Djui_Modern 模块
+# 配套模块。
 djmd_repo = https://github.com/Shangshanruo666/djui_modern
 djmd_commit = 1b5f0d31a3e6c8dda0ef24f0ad2298f61ec59e1f

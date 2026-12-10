@@ -1,0 +1,46 @@
+diff --git a/src/pc/pc_main.c b/src/pc/pc_main.c
+--- a/src/pc/pc_main.c
++++ b/src/pc/pc_main.c
+@@ -42,6 +42,7 @@
+ #include "pc/djui/djui.h"
+ #include "pc/djui/djui_unicode.h"
+ #include "pc/djui/djui_panel.h"
++#include "pc/djui/djui_panel_confirm.h"
+ #include "pc/djui/djui_panel_modlist.h"
+ #include "pc/djui/djui_ctx_display.h"
+ #include "pc/djui/djui_fps_display.h"
+@@ -81,6 +82,23 @@ s8 gDebugLevelSelect;
+ s8 gShowProfiler;
+ s8 gShowDebugText;
+ 
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_init(void) {
++    return false;
++}
++
+ s32 gRumblePakPfs;
+ u32 gNumVblanks = 0;
+ 
+@@ -577,6 +595,10 @@ int main(int argc, char *argv[]) {
+     djui_init_late();
+     djui_console_message_dequeue();
+ 
++    // The iQue ROM has been imported at this point; the module decides
++    // whether the text pack can run and records the live state.
++    sm64iquedx_init();
++
+     show_update_popup();
+ 
+     if (can_update_game()) {

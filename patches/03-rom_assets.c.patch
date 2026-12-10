@@ -1,0 +1,42 @@
+diff --git a/src/pc/rom_assets.c b/src/pc/rom_assets.c
+--- a/src/pc/rom_assets.c
++++ b/src/pc/rom_assets.c
+@@ -4,9 +4,27 @@
+ #include "rom_checker.h"
+ #include "apparition.inc.c"
+ #include "utils/misc.h"
++#include "pc/configfile.h"
+ 
+ #define ROM_ASSET_LOAD_DATA(bits) for (u##bits *data = asset->ptr; asset->cursor < asset->segmentedSize; data++) { *data = READ##bits(asset); }
+ 
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++void sm64iquedx_on_rom_assets_loaded(void) {
++    (void)0;
++}
++
+ struct RomAsset {
+     void* ptr;
+     enum RomAssetType assetType;
+@@ -186,6 +204,10 @@ void rom_assets_load(void) {
+     }
+ 
+     fclose(sRomFile);
++
++    // The US pixels are in the texture arrays now; the module overlays
++    // the iQue versions when the text pack is active.
++    sm64iquedx_on_rom_assets_loaded();
+ }
+ 
+ void rom_assets_queue(void* ptr, enum RomAssetType assetType, u32 physicalAddress, u32 physicalSize, u32 segmentedAddress, u32 segmentedSize) {

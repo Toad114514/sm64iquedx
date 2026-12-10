@@ -1,0 +1,62 @@
+diff --git a/src/menu/ingame_text.h b/src/menu/ingame_text.h
+--- a/src/menu/ingame_text.h
++++ b/src/menu/ingame_text.h
+@@ -1,11 +1,55 @@
+ #pragma once
+ 
+-#define INGAME_TEXT_COPY(_var, _text) \
+-u8 _var[_text ## _LENGTH]; \
+-memcpy(_var, g ## _text, _text ## _LENGTH)
++// types.h 先于 segment2.h：后者的 Texture 声明依赖前者。
++#include "types.h"
++#include "game/segment2.h"
++
++// Provided by the module at src/pc/sm64iquedx/. The original file that
++// calls it carries a weak empty definition, so the link always resolves.
++const u8 *sm64iquedx_label_get(Sm64IqueDxLabelId id);
++
++// Declares `_var` as a `const u8 *` that points at the CN translation when the
++// text pack is active, and at a private stack copy of the vanilla ROM string
++// otherwise.
++//
++// The old form of this macro allocated a fixed-size array and memcpy'd into it:
++//     u8 _var[TEXT_STAR_LENGTH]; memcpy(_var, gTEXT_STAR, TEXT_STAR_LENGTH);
++// That cannot work for CN text, because a two-byte-per-character encoding has
++// no fixed relationship to the vanilla single-byte length -- "STAR" is 2 bytes
++// of vanilla but "星星" is 6 bytes of CN. Copying into the vanilla-sized array
++// would overflow it. Pointing at the shared read-only CN array sidesteps the
++// length problem entirely; the stack copy only has to be big enough for the
++// vanilla string, which is what TEXT_*_LENGTH already describes.
++//
++// `_id` is a Sm64IqueDxLabelId from sm64iquedx_font.h. Every vanilla render entry point takes
++// `const u8 *`, so the call sites need no changes beyond naming the label.
++#define INGAME_TEXT_COPY(_var, _text, _id) \
++    u8 _var ## _vanilla[_text ## _LENGTH]; \
++    memcpy(_var ## _vanilla, g ## _text, _text ## _LENGTH); \
++    const u8 *_var = sm64iquedx_label_get(_id) ? sm64iquedx_label_get(_id) \
++                                       : (const u8 *)_var ## _vanilla
+ 
+ #define INGAME_TEXT_PTR(_text) g ## _text
+ 
++// Mutable variant, for the call sites that overwrite the buffer after copying
++// (star_select's per-star number, file_select's save-slot letter and the
++// "MARIO A JUST ERASED" slot digit). Those all take SM64IQUEDX_LABEL_NONE -- they hold
++// a digit or a letter, not translatable text -- but they must stay writable, so
++// they cannot use the const pointer form above.
++#define INGAME_TEXT_COPY_MUTABLE(_var, _text) \
++    u8 _var[_text ## _LENGTH]; \
++    memcpy(_var, g ## _text, _text ## _LENGTH)
++
++// Same, for a label the current build never draws (textCatch is US-unused).
++// __attribute__((unused)) has to sit on the pointer declaration itself, because
++// the macro now expands to a statement sequence rather than one declaration --
++// so the old "UNUSED u8 x[] = {...}" prefix no longer reaches it.
++#define INGAME_TEXT_COPY_UNUSED(_var, _text, _id) \
++    u8 _var ## _vanilla[_text ## _LENGTH]; \
++    memcpy(_var ## _vanilla, g ## _text, _text ## _LENGTH); \
++    const u8 *_var __attribute__((unused)) = \
++        sm64iquedx_label_get(_id) ? sm64iquedx_label_get(_id) : (const u8 *)_var ## _vanilla
++
+ #define TEXT_ZERO_LENGTH 2
+ #define TEXT_COIN_LENGTH 2
+ #define TEXT_STAR_LENGTH 2

@@ -1,0 +1,142 @@
+diff --git a/src/menu/star_select.c b/src/menu/star_select.c
+--- a/src/menu/star_select.c
++++ b/src/menu/star_select.c
+@@ -37,6 +37,30 @@
+  */
+ 
+ // Which parts of the HUD have been hidden.
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_is_cn_string(const u8 *str) {
++    (void)str; return false;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++const u8 *sm64iquedx_strip_course_name_decoration(const u8 *name) {
++    return name;
++}
++
+ u8 gOverrideHideActSelectHud;
+ 
+ // Star Selector count models printed in the act selector menu.
+@@ -279,12 +303,36 @@ void print_act_selector_strings(void) {
+ #ifdef VERSION_EU
+     unsigned char myScore[][10] = { {TEXT_MYSCORE}, {TEXT_MY_SCORE_FR}, {TEXT_MY_SCORE_DE} };
+ #else
+-    INGAME_TEXT_COPY(myScore, TEXT_MYSCORE);
++    // "MYSCORE" is one of the fixed labels the CN pack does translate, so this
++    // must ask for the label rather than pass SM64IQUEDX_LABEL_NONE (which is what made
++    // this screen keep printing "MYSCORE" while the pause menu said 我的积分).
++    INGAME_TEXT_COPY(myScore, TEXT_MYSCORE, SM64IQUEDX_LABEL_MY_SCORE);
+ #endif
+-    INGAME_TEXT_COPY(starNumbers, TEXT_ZERO);
++    INGAME_TEXT_COPY_MUTABLE(starNumbers, TEXT_ZERO);
+ 
+     const u8 *currLevelName = get_level_name_sm64(gCurrCourseNum, gCurrLevelNum, gCurrAreaIndex, 1);
++    // Prefer the CN-aware course table. get_level_name_sm64() round-trips the
++    // text through convert_string_sm64_to_ascii()/ascii_to_sm64(), which only
++    // understands the vanilla single-byte font, so Chinese course names come
++    // back as spaces. The table itself already holds iQue names once
++    // sm64iquedx_apply_text_tables() has run, so this also follows the runtime toggle.
++    {
++        const u8 *cnName = ingame_menu_get_course_name(gCurrCourseNum);
++        // Strip the " 1 " decoration: print_course_number() below prints the
++        // course number of its own, and the CN name carries a copy of it (the
++        // vanilla prefix plus the iQue "　１　" both collapse to ASCII once the
++        // name is UTF-8). Leaving it in drew the number twice.
++        if (cnName != NULL) { currLevelName = sm64iquedx_strip_course_name_decoration(cnName); }
++    }
++
+     const u8 *selectedActName = get_star_name_sm64(gCurrCourseNum, sSelectedActIndex + 1, 1);
++    // Same for the act (star) name -- the vanilla helper mangles CN text too.
++    // Returns NULL for slots the CN table does not cover (secret courses and
++    // the synthetic 100-coin star), where we keep the vanilla string.
++    {
++        const u8 *cnName = ingame_menu_get_act_name(gCurrCourseNum, sSelectedActIndex + 1);
++        if (cnName != NULL) { selectedActName = cnName; }
++    }
+ #ifndef VERSION_EU
+     s16 lvlNameX;
+     s16 actNameX;
+@@ -309,16 +357,35 @@ void print_act_selector_strings(void) {
+ #ifdef VERSION_EU
+         print_generic_string(95, 118, myScore[language]);
+ #else
+-        print_generic_string(102, 118, myScore);
++        // "我的积分" is 4 full-width cells (64px) where "MYSCORE" is 8 narrow
++        // ones (~48px), so the label has to start further left or it runs into
++        // the coin counter at x = 155. The official iQue build uses 89 here.
++        print_generic_string(sm64iquedx_is_cn_string(myScore) ? 89 : 102, 118, myScore);
+ #endif
+     }
+ 
+     if ((gOverrideHideActSelectHud & ACT_SELECT_HUD_LEVEL_NAME) == 0 && currLevelName != NULL) {
++        // A CN course name is a 16px cell (two stacked 8px halves) where the
++        // vanilla name is 8px tall, so lift the line by half the extra height to
++        // keep it centred on the same spot. The official iQue build makes the
++        // same correction (it moves this line from y = 33 to y = 30).
++        bool const cnName = sm64iquedx_is_cn_string(currLevelName);
++        // A CN name has no vanilla 3-byte prefix to skip, and chopping three
++        // bytes off UTF-8 would eat one whole character. It may still carry the
++        // " N " decoration -- the course-table entry always does, and so does a
++        // romhack's own level name coming through get_level_name_sm64(), which
++        // this screen prints the separate course number next to. The strip is
++        // idempotent and leaves a name without a number alone.
++        const u8 *levelNameText = cnName
++            ? sm64iquedx_strip_course_name_decoration(currLevelName)
++            : currLevelName + 3;
++
++        s16 lvlNameY = cnName ? 30 : 33;
+ #ifdef VERSION_EU
+-        print_generic_string(get_str_x_pos_from_center(160, (u8*) currLevelName + 3, 10.0f), 33, currLevelName + 3);
++        print_generic_string(get_str_x_pos_from_center(160, (u8*) levelNameText, 10.0f), lvlNameY, levelNameText);
+ #else
+-        lvlNameX = get_str_x_pos_from_center(160, (u8*) currLevelName + 3, 10.0f);
+-        print_generic_string(lvlNameX, 33, currLevelName + 3);
++        lvlNameX = get_str_x_pos_from_center(160, (u8*) levelNameText, 10.0f);
++        print_generic_string(lvlNameX, lvlNameY, levelNameText);
+ #endif
+     }
+ 
+@@ -335,11 +402,26 @@ void print_act_selector_strings(void) {
+     gDPSetEnvColor(gDisplayListHead++, 0, 0, 0, 255);
+     // Print the name of the selected act.
+     if ((gOverrideHideActSelectHud & ACT_SELECT_HUD_ACT_NAME) == 0 && sVisibleStars != 0) {
++        // print_menu_generic_string() now walks CN two-byte tokens and draws the
++        // CJK cell through our own display list. Without that walk a byte-wise
++        // terminator test stops on the very first byte, because every CN act
++        // name starts with a full-width space (0xFF 0x9E) -- the line would come
++        // out blank.
++        //
++        // A CN glyph is 16px tall against the vanilla 8px, so lift the line by
++        // half the difference to keep it centred where it was.
++        //
++        // (The official iQue build instead reroutes this line through the dialog
++        // pipeline -- dl_ia_text_begin + print_generic_string -- and moves it to
++        // y = 141. That 60px jump is a layout change, not a font-metric one, so
++        // we deliberately keep the vanilla position here and only correct for
++        // the taller cell.)
++        s16 actNameY = sm64iquedx_is_cn_string(selectedActName) ? 77 : 81;
+ #ifdef VERSION_EU
+-        print_menu_generic_string(get_str_x_pos_from_center(ACT_NAME_X, (u8*) selectedActName, 8.0f), 81, selectedActName);
++        print_menu_generic_string(get_str_x_pos_from_center(ACT_NAME_X, (u8*) selectedActName, 8.0f), actNameY, selectedActName);
+ #else
+         actNameX = get_str_x_pos_from_center(ACT_NAME_X, (u8*) selectedActName, 8.0f);
+-        print_menu_generic_string(actNameX, 81, selectedActName);
++        print_menu_generic_string(actNameX, actNameY, selectedActName);
+ #endif
+     }
+ 

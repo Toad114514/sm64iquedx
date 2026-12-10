@@ -1,0 +1,200 @@
+diff --git a/src/pc/lua/utils/smlua_text_utils.c b/src/pc/lua/utils/smlua_text_utils.c
+--- a/src/pc/lua/utils/smlua_text_utils.c
++++ b/src/pc/lua/utils/smlua_text_utils.c
+@@ -1,5 +1,7 @@
+ #include "sm64.h"
+ #include "types.h"
++#include <stdio.h>
++#include <stdlib.h>
+ #include "course_table.h"
+ #include "game/memory.h"
+ #include "game/ingame_menu.h"
+@@ -37,6 +39,30 @@ For castle secret stars and extra text:
+ - gReplacedCourseActNameTable[COURSE_END].courseName     <->  seg2_course_name_table[COURSE_MAX] (which is seg2_course_name_table_castle_secret_stars)
+ - gReplacedCourseActNameTable[COURSE_END].actName[0..6]  <->  seg2_act_name_table[COURSE_STAGES_MAX * 6 + (0..6)] (which are extra_text_0~6)
+ */
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++u8 *sm64iquedx_text_from_utf8(const char *src) {
++    (void)src; return NULL;
++}
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++bool sm64iquedx_init(void) {
++    return false;
++}
++
+ struct CourseActNames gReplacedCourseActNameTable[COURSE_END + 1] = { 0 };
+ 
+ static bool sSmluaTextUtilsInited = false;
+@@ -105,8 +131,13 @@ void smlua_text_utils_shutdown(void) {
+     }
+ }
+ 
++// Mod text is UTF-8. Pure ASCII keeps the engine's own conversion (identical
++// behaviour to before); anything with Chinese in it is stored as UTF-8, which
++// the in-game renderer now understands -- that is what makes
++// smlua_replace_dialog("你好, Mario!") work, and what lets a dialog mix the two
++// languages without either one being mangled.
+ static u8* smlua_text_utils_convert(const char* str) {
+-    return convert_string_ascii_to_sm64(NULL, str, false);
++    return sm64iquedx_text_from_utf8(str);
+ }
+ 
+ // Checks the first 3 characters
+@@ -117,12 +148,52 @@ static bool str_starts_with_spaces(const char* str) {
+     return true;
+ }
+ 
++// Statically-typed text tables (the vanilla ROM-backed buffers and the CN
++// iQue arrays) live in .rodata / .bss. The course/act name slots in
++// seg2_course_name_table[] can legitimately point at them (for example after
++// the Chinese text pack installs its arrays), so "pointer differs from the
++// original" no longer implies "this pointer came from malloc".
++//
++// Track the handful of strings this file actually allocates so we never hand a
++// static pointer to free(). Freeing a non-heap pointer aborts with
++// "free(): invalid size", which is otherwise very hard to trace back here.
++#define SMLUA_OWNED_TEXT_MAX 512
++static void *sSmluaOwnedText[SMLUA_OWNED_TEXT_MAX];
++static u32 sSmluaOwnedTextCount = 0;
++
++static void smlua_text_utils_register_owned(void *ptr) {
++    if (ptr == NULL) { return; }
++    if (sSmluaOwnedTextCount >= SMLUA_OWNED_TEXT_MAX) {
++        // Should never happen; leaking one string beats corrupting the heap.
++        LOG_LUA_WARNING("smlua text ownership table full, leaking pointer");
++        return;
++    }
++    sSmluaOwnedText[sSmluaOwnedTextCount++] = ptr;
++}
++
++static void smlua_text_utils_free_if_owned(void *ptr) {
++    u32 i;
++
++    if (ptr == NULL) { return; }
++
++    for (i = 0; i < sSmluaOwnedTextCount; i++) {
++        if (sSmluaOwnedText[i] == ptr) {
++            free(ptr);
++            sSmluaOwnedText[i] = sSmluaOwnedText[--sSmluaOwnedTextCount];
++            return;
++        }
++    }
++
++    // Not ours: a static vanilla / CN table pointer. Leave it alone; the
++    // caller restores the original pointer immediately after this returns.
++}
++
+ static void smlua_text_utils_reset_course_or_act_name(struct ReplacedName *name) {
+     if (name->name.get_table && name->orig.get_table) {
+         void **tblName = name->name.get_table() + name->name.offset;
+         void **tblOrig = name->orig.get_table() + name->orig.offset;
+         if (*tblName != *tblOrig) {
+-            free(*tblName);
++            smlua_text_utils_free_if_owned(*tblName);
+             *tblName = *tblOrig;
+         }
+     }
+@@ -136,9 +207,10 @@ static void smlua_text_utils_replace_course_or_act_name(struct ReplacedName *nam
+         void **tblName = name->name.get_table() + name->name.offset;
+         void **tblOrig = name->orig.get_table() + name->orig.offset;
+         if (*tblName != *tblOrig) {
+-            free(*tblName);
++            smlua_text_utils_free_if_owned(*tblName);
+         }
+         *tblName = smlua_text_utils_convert(replacement);
++        smlua_text_utils_register_owned(*tblName);
+     }
+     snprintf(name->name.value, sizeof(name->name.value), "%s", replacement);
+     name->modNum = modIndex + 1;
+@@ -163,6 +235,20 @@ void smlua_text_utils_reset_all(void) {
+     } else {
+         dialog_table_shutdown();
+     }
++
++    // Resetting the course/act name slots writes the *vanilla* rom-backed
++    // pointers back into seg2_course_name_table[] / seg2_act_name_table[] --
++    // see smlua_text_utils_init_from_vanilla(), which snapshots
++    // tableOrigFunc() and assigns it into tableFunc(). That silently undoes
++    // sm64iquedx_apply_text_tables().
++    //
++    // This is not only a shutdown-time problem: smlua_init() starts with
++    // smlua_shutdown(), and it is called again on every network join
++    // (network.c, packet_join.c) -- i.e. long after sm64iquedx_init()
++    // ran during startup. Re-apply the pack here so the Chinese text survives
++    // any reset regardless of when it happens. sm64iquedx_apply_text_tables() only
++    // rewrites the tables, so calling it when the pack is off is a no-op.
++    sm64iquedx_apply_text_tables();
+ }
+ 
+ struct DialogEntry* smlua_text_utils_dialog_get(enum DialogId dialogId) {
+@@ -194,6 +280,34 @@ const struct DialogEntry* smlua_text_utils_dialog_get_unmodified(enum DialogId d
+     return segmented_to_virtual(dialogTableOrg[dialogId]);
+ }
+ 
++// True when this call cannot change anything: same text, same layout.
++//
++// Why it has to exist: several mods (Character Select, notably) read
++// `DialogEntry.text` in HOOK_ON_DIALOG and feed it straight back into
++// dialog_replace(), optionally through a gsub that matches nothing. That is
++// semantically a no-op, but the pack cannot survive the round trip on the byte
++// level -- a CN string is a two-byte token stream, and
++// convert_string_sm64_to_ascii() deliberately reports it as an empty string
++// (there is no ASCII image of it). So the mod would hand us "" and
++// smlua_text_utils_convert() would install a genuinely empty string, replacing
++// the Chinese text with nothing: the dialog box then draws with the right
++// height and no glyphs at all, which is what a signpost looked like with
++// Character Select enabled (upstream issue #3, follow-up).
++//
++// Comparing against the live entry instead of against "did the pack produce
++// this" keeps it honest: if a mod really does want different text, the strings
++// differ and the override goes through as before.
++static bool dialog_replace_is_noop(const struct DialogEntry *dialog, u32 unused,
++                                   s8 linesPerBox, s16 leftOffset, s16 width,
++                                   const char *str) {
++    if (dialog->text == NULL || str == NULL) { return false; }
++    return dialog->unused == unused
++        && dialog->linesPerBox == linesPerBox
++        && dialog->leftOffset == leftOffset
++        && dialog->width == width
++        && strcmp(dialog->text, str) == 0;
++}
++
+ void smlua_text_utils_dialog_replace(enum DialogId dialogId, UNUSED u32 unused, s8 linesPerBox, s16 leftOffset, s16 width, const char* str) {
+     if (!IS_VALID_DIALOG(dialogId)) { return; }
+ 
+@@ -201,9 +315,12 @@ void smlua_text_utils_dialog_replace(enum DialogId dialogId, UNUSED u32 unused,
+ 
+     if (!dialog) { return; }
+ 
++    if (dialog_replace_is_noop(dialog, unused, linesPerBox, leftOffset, width, str)) { return; }
++
+     if (dialog->replaced) {
+         free((u8*)dialog->str);
+     }
++    sm64iquedx_dialog_forget((u32) dialogId);
+ 
+     free(dialog->text);
+ 
+@@ -225,6 +342,7 @@ void smlua_text_utils_dialog_restore(enum DialogId dialogId) {
+ 
+     const struct DialogEntry *dialogOrig = smlua_text_utils_dialog_get_unmodified(dialogId);
+ 
++    sm64iquedx_dialog_forget((u32) dialogId);
+     free((u8*)dialog->str);
+     free(dialog->text);
+ 

@@ -1,0 +1,48 @@
+diff --git a/src/game/level_update.c b/src/game/level_update.c
+--- a/src/game/level_update.c
++++ b/src/game/level_update.c
+@@ -21,6 +21,7 @@
+ #include "bettercamera.h"
+ #include "object_list_processor.h"
+ #include "ingame_menu.h"
++#include "segment2.h"
+ #include "obj_behaviors.h"
+ #include "object_helpers.h"
+ #include "save_file.h"
+@@ -57,6 +58,23 @@
+ #define MENU_LEVEL_MIN 0
+ #define MENU_LEVEL_MAX 17
+ 
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++void sm64iquedx_on_level_load(void) {
++    (void)0;
++}
++
+ struct SavedWarpValues gReceiveWarp = { 0 };
+ extern s8 sReceivedLoadedActNum;
+ u16 gFanFareDebounce = 0;
+@@ -1890,6 +1908,12 @@ s32 init_level(void) {
+     }
+     smlua_call_event_hooks(HOOK_ON_LEVEL_INIT, sWarpDest.type, sWarpDest.levelNum, sWarpDest.areaIdx, sWarpDest.nodeId, sWarpDest.arg);
+ 
++    // The only place the Chinese text tables are swapped: entering a level (or
++    // a room within it) is when the player expects the text to change. Flipping
++    // the settings checkbox in the pause menu no longer repaints the dialog
++    // that is currently open.
++    sm64iquedx_on_level_load();
++
+     // clear texture 1 on level init -- can linger and corrupt textures otherwise
+     extern u8 gGfxPcResetTex1;
+     gGfxPcResetTex1 = 1;

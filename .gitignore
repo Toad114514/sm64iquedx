@@ -29,6 +29,15 @@ dist/
 *.AppImage
 *.app/
 *.pkg.tar.zst
+*.zip
+*.7z
+*.tar.gz
+# 本地实测用的成品目录（编译好的整包，测完即删）
+test/
+
+# —— 模块运行时生成的配置（每个用户一份，不入库）——
+sm64iquedx.cfg
+djui_modern.cfg
 
 # —— 打补丁残留 ——
 *.rej

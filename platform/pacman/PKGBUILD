@@ -23,7 +23,9 @@ sha256sums=()
 package() {
     local repo dist
     repo=$(cd "$startdir/../.." && pwd)
-    dist="$repo/dist"
+    # tools/package.sh 会传 IQDX_OUT_ROOT（模块装在 <树>/src/pc/sm64iquedx/
+    # 时 $repo 是模块目录，成品却在源码树的 build/ 与 dist/ 下）
+    dist="${IQDX_OUT_ROOT:-$repo}/dist"
 
     if [[ ! -x "$dist/sm64coopdx" ]]; then
         error "找不到构建产物：$dist/sm64coopdx"

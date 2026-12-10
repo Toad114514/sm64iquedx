@@ -1,0 +1,55 @@
+diff --git a/src/game/print.c b/src/game/print.c
+--- a/src/game/print.c
++++ b/src/game/print.c
+@@ -13,6 +13,23 @@
+  * appears when printing things such as "PRESS START".
+  */
+ 
++// iQue (Chinese) text pack hooks.
++//
++// The module at src/pc/sm64iquedx/ provides the real implementations. These
++// empty weak definitions let this file compile and link when the module is
++// absent, so the upstream tree stays buildable on its own.
++//
++// The weak attribute belongs on the definition only. Adding it to a
++// declaration would demote the module's strong definition too, and the link
++// could silently pick the empty one.
++
++#if defined(__GNUC__)
++__attribute__((weak))
++#endif
++s32 sm64iquedx_draw_hud_pseudo(s32 x, s32 y, u8 code) {
++    (void)x; (void)y; (void)code; return 0;
++}
++
+ struct TextLabel {
+     u32 x;
+     u32 y;
+@@ -445,6 +462,27 @@ void render_text_labels(void) {
+ 
+     for (i = 0; i < sTextLabelsCount; i++) {
+         for (j = 0; j < sTextLabels[i]->length; j++) {
++            // iQue pseudo-glyphs: bytes >= 0xA0 that are not plain font cells.
++            // 0xB0 ("按") is a 2x2 block of coloured HUD cells, so
++            // char_to_glyph_index() returns GLYPH_SPACE for it and the vanilla
++            // path would silently drop it. Expand it here, in the render pass,
++            // exactly like the official CN render_text_labels().
++            if (gSm64IqueDxTitlesActive && (u8) sTextLabels[i]->buffer[j] == 0xB0) {
++                // Centre the 32x32 block on the label's horizontal anchor -- the
++                // x print_text_centered() was given: it stored x - length*12/2, so
++                // adding length*6 recovers the centre.
++                s32 anchor = (s32) sTextLabels[i]->x + sTextLabels[i]->length * 6;
++
++                // Vertically, the block takes the place of the 16px "PRESS" line
++                // whose screen top is (224 - labelY). It is 32px tall, i.e. 16px
++                // taller, so bottom-align it with that line and let it grow
++                // upward -- otherwise its second row would run into the "START"
++                // line directly below (verified by .workbuddy/sim_cn_intro_layout.py).
++                s32 topY = (224 - (s32) sTextLabels[i]->y) - 16;
++
++                sm64iquedx_draw_hud_pseudo(anchor - 16, topY, 0xB0);
++                continue;
++            }
+             glyphIndex = char_to_glyph_index(sTextLabels[i]->buffer[j]);
+ 
+             if (glyphIndex != GLYPH_SPACE) {

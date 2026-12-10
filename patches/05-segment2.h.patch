@@ -1,0 +1,99 @@
+diff --git a/src/game/segment2.h b/src/game/segment2.h
+--- a/src/game/segment2.h
++++ b/src/game/segment2.h
+@@ -1,6 +1,7 @@
+ #ifndef SEGMENT2_H
+ #define SEGMENT2_H
+ 
++#include <stdbool.h>
+ #include <PR/ultratypes.h>
+ #include <PR/gbi.h>
+ #include "dialog_ids.h"
+@@ -9,6 +10,87 @@ extern u8* seg2_course_name_table[];
+ extern u8* seg2_course_name_table_original[];
+ extern u8* seg2_act_name_table[];
+ extern u8* seg2_act_name_table_original[];
++
++// Non-zero while each iQue feature is drawing. Owned by the module.
++extern u8 gSm64IqueDxFontActive;
++extern u8 gSm64IqueDxTextActive;
++extern u8 gSm64IqueDxTexturesActive;
++extern u8 gSm64IqueDxTitlesActive;
++// Repoint every dialog entry and course/act name slot at the active pack.
++// Implemented in text/define_text.inc.c.
++void sm64iquedx_apply_text_tables(void);
++
++// ── iQue (Chinese) text pack: types shared with the module ─────────────────
++//
++// The original files carry the module's hooks without including anything
++// from src/pc/sm64iquedx, so that the upstream tree still compiles and links
++// when the module is absent. The types the hooks mention live here for the
++// same reason.
++
++// Character kinds the module's UTF-8 walker reports.
++typedef enum {
++    SM64IQUEDX_CHAR_END = 0,   // 0xFF: end of string
++    SM64IQUEDX_CHAR_NEWLINE,   // 0xFE: line break
++    SM64IQUEDX_CHAR_NARROW,    // printable ASCII in ascii; 8px wide
++    SM64IQUEDX_CHAR_WIDE,      // CJK glyph, iQue code in code; 16px wide
++    SM64IQUEDX_CHAR_LEGACY,    // vanilla single-byte LUT glyph
++    SM64IQUEDX_CHAR_MISSING,   // no glyph; draw '?' instead
++} Sm64IqueDxCharKind;
++
++typedef struct {
++    Sm64IqueDxCharKind kind;
++    u16 code;   // WIDE: iQue code. LEGACY: vanilla glyph byte.
++    u8 ascii;   // NARROW: the character
++    s32 length; // bytes consumed (>= 1, always advances)
++} Sm64IqueDxChar;
++
++// Cell size of one CN glyph, in pixels. The IA8 quad path and the rectangle
++// path both use it, and callers converting between the menu Y axis (grows up)
++// and the HUD Y axis (grows down) need it to know how tall a glyph is.
++#define SM64IQUEDX_GLYPH_W 16
++#define SM64IQUEDX_GLYPH_H 16
++
++// Fixed UI labels (pause menu, Lakitu hint box, HUD).
++//
++// Unlike courses.h and dialogs.h these are plain ROM strings that
++// INGAME_TEXT_COPY() copies onto the stack, and the iQue release left them
++// untranslated. The translations live in the module's data/labels.inc.c.
++//
++// The lookup is by enum because the call sites are macros:
++// INGAME_TEXT_COPY(textStar, TEXT_STAR) has no room for a runtime branch, so
++// it expands to sm64iquedx_label_get(SM64IQUEDX_LABEL_STAR) and the shared
++// read-only CN array replaces the stack copy.
++typedef enum {
++    SM64IQUEDX_LABEL_PAUSE,
++    SM64IQUEDX_LABEL_COURSE,
++    SM64IQUEDX_LABEL_STAR,
++    SM64IQUEDX_LABEL_STAR_X,
++    SM64IQUEDX_LABEL_COIN_X,
++    SM64IQUEDX_LABEL_MY_SCORE,
++    SM64IQUEDX_LABEL_EXIT_COURSE,
++    SM64IQUEDX_LABEL_EXIT_TO_CASTLE,
++    SM64IQUEDX_LABEL_CLEAR,
++    SM64IQUEDX_LABEL_CAMERA_ANGLE_R,
++    SM64IQUEDX_LABEL_SAVE_AND_CONTINUE,
++    SM64IQUEDX_LABEL_CONTINUE,
++    SM64IQUEDX_LABEL_CONTINUE_WITHOUT_SAVING,
++    SM64IQUEDX_LABEL_LAKITU_MARIO,
++    SM64IQUEDX_LABEL_LAKITU_STOP,
++    SM64IQUEDX_LABEL_NORMAL_UPCLOSE,
++    SM64IQUEDX_LABEL_NORMAL_FIXED,
++    SM64IQUEDX_LABEL_HUD_HI_SCORE,
++    SM64IQUEDX_LABEL_HUD_CONGRATULATIONS,
++    SM64IQUEDX_LABEL_UNFILLED_STAR,
++    SM64IQUEDX_LABEL_CATCH,
++    SM64IQUEDX_LABEL_MARIO,
++    SM64IQUEDX_LABEL_COUNT
++} Sm64IqueDxLabelId;
++
++// Label id for a vanilla-only INGAME_TEXT_COPY() call site. Out of range on
++// purpose, so sm64iquedx_label_get() returns NULL and the site keeps its ROM
++// string.
++#define SM64IQUEDX_LABEL_NONE SM64IQUEDX_LABEL_COUNT
++
+ extern const Gfx dl_rgba16_text_begin[];
+ extern const Gfx dl_rgba16_text_end[];
+ extern const Gfx dl_ia_text_begin[];

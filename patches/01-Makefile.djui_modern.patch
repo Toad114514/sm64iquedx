@@ -1,0 +1,25 @@
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -470,6 +470,8 @@ SRC_DIRS := src src/engine src/game src/audio src/menu src/buffers actors levels
+ BIN_DIRS := bin bin/$(VERSION)
+ 
+ # PC files
++# iQue (Chinese) text pack module (sources live in its src/ subdirectory)
++SRC_DIRS += src/pc/sm64iquedx/src
+ SRC_DIRS += src/pc src/pc/gfx src/pc/audio src/pc/controller src/pc/fs src/pc/fs/packtypes src/pc/mods src/pc/dev src/pc/network src/pc/network/packets src/pc/network/socket src/pc/network/coopnet src/pc/utils src/pc/utils/miniz src/pc/djui src/pc/djui_modern src/pc/lua src/pc/lua/utils src/pc/os
+ 
+ ifeq ($(DISCORD_SDK),1)
+@@ -755,6 +757,12 @@ else
+   BACKEND_LDFLAGS += `$(SDLCONFIG) --libs`
+ endif
+ 
++ifeq ($(WINDOWS_BUILD),1)
++  # mingw-w64 头文件默认的 _WIN32_WINNT 低于 0x0600，gfx_sdl.c 调用的
++  # SetProcessDPIAware 因此拿不到声明，在新版 gcc 下报隐式声明错误。
++  C_DEFINES += -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
++endif
++
+ C_DEFINES += $(foreach d,$(DEFINES),-D$(d))
+ DEF_INC_CFLAGS := $(foreach i,$(INCLUDE_DIRS),-I$(i)) $(C_DEFINES)
+ 

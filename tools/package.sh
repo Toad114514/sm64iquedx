@@ -1,0 +1,337 @@
+#!/bin/sh
+# 打包入口：把编译好的源码树收集成 dist/，再交给 platform/ 下各平台脚本出包。
+#
+#   sh tools/package.sh [-f 格式] [--root 源码树] [--build 构建目录]
+#                      [--dist 成品目录] [--version 版本] [--apk]
+#
+# 为什么要单独有这个脚本：模块化之后本模块只负责「装模块」，`install.sh` 不再
+# 编译也不再打包，而 platform/ 下七套脚本仍在。它们原本默认「自己就在
+# <仓库根>/platform/ 下、成品在 <仓库根>/dist/」；现在脚本住在
+# <源码树>/src/pc/sm64iquedx/platform/，那个假设不成立。所以这里统一：
+#
+#   * 收集：<构建目录>/{dynos,lang,mods,palettes,主程序,*.so,*.dll,*.dylib} → dist/
+#   * 打包：调 platform/<平台>/mk*.sh，并用 IQDX_OUT_ROOT 告诉它们
+#           「包放源码树根，不要放模块目录」
+#
+# 文件清单照抄上游 CI 的发布包，不能整目录打包：build/us_pc 里还有一大堆
+# .o / assets 中间产物。
+
+set -eu
+
+# ── 定位本模块与源码树 ──────────────────────────────────────────────────────
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+module=$(CDPATH= cd -- "$here/.." && pwd)
+
+say()  { printf '%s\n' "$*"; }
+step() { printf '\n== %s\n' "$*"; }
+info() { printf '  %s\n' "$*"; }
+warn() { printf '  [警告] %s\n' "$*" >&2; }
+die()  { printf '  [错误] %s\n' "$*" >&2; exit 1; }
+
+looks_like_tree() {
+    [ -f "$1/Makefile" ] && [ -d "$1/src/pc/djui" ]
+}
+
+ROOT=""
+BUILD=""
+DIST=""
+VERSION=""
+FORMAT="auto"
+COLLECT_APK=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -f|--format|--root|--build|--dist|--version)
+            # 先确认后面还有值：`--root` 落单时 set -u 会吐出
+            # 「$2: 未绑定的变量」，比一句「缺值」难读得多
+            [ $# -ge 2 ] || die "选项 $1 后面缺值（用 --help 看用法）"
+            case "$1" in
+                -f|--format) FORMAT="$2" ;;
+                --root)      ROOT="$2" ;;
+                --build)     BUILD="$2" ;;
+                --dist)      DIST="$2" ;;
+                --version)   VERSION="$2" ;;
+            esac
+            shift 2 ;;
+        --apk)        COLLECT_APK=1; shift ;;
+        -h|--help)
+            cat <<'EOF'
+用法: sh tools/package.sh [选项]
+
+  -f, --format <格式>   auto|all|deb|rpm|arch|mac|setup|zip|no（默认 auto）
+      --root <目录>     sm64coopdx 源码树（默认从模块位置向上找）
+      --build <目录>    构建目录（默认 <源码树>/build/us_pc，找不到试 build-*/us_pc）
+      --dist <目录>     成品目录（默认 <源码树>/dist）
+      --version <版本>  包版本（默认读 upstream.txt 的 version）
+      --apk             Android：把 Gradle 产出的 apk 收进 dist/
+EOF
+            exit 0 ;;
+        -*) die "未知参数: $1（用 --help 看用法）" ;;
+        *)  die "多余的位置参数: $1（用 --help 看用法）" ;;
+    esac
+done
+
+# 格式先校验：否则会白收集一遍 dist 才报错
+case "$FORMAT" in
+    auto|all|deb|rpm|arch|mac|setup|zip|no) ;;
+    *) die "未知格式：$FORMAT（auto|all|deb|rpm|arch|mac|setup|zip|no）" ;;
+esac
+
+# 默认源码树：模块通常装在 <树>/src/pc/sm64iquedx，向内最多找三层兜底
+if [ -z "$ROOT" ]; then
+    probe=$module
+    i=0
+    while [ $i -lt 4 ]; do
+        if looks_like_tree "$probe"; then ROOT=$probe; break; fi
+        probe=$(CDPATH= cd -- "$probe/.." && pwd)
+        i=$((i + 1))
+    done
+fi
+if [ -z "$ROOT" ]; then
+    looks_like_tree "$PWD" || die "找不到源码树，请用 --root 指定（需要 Makefile 与 src/pc/djui）"
+    ROOT=$PWD
+fi
+[ -d "$ROOT" ] || die "源码树不存在：$ROOT"
+ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
+
+# 默认构建目录：常规是 build/us_pc；本仓库历史上有过 build-tas / build-derect /
+# build-iquedx 等自定义 BUILD_DIR_BASE，找不到就按 us_pc 兜底扫一遍。
+if [ -z "$BUILD" ]; then
+    if [ -d "$ROOT/build/us_pc" ]; then
+        BUILD="$ROOT/build/us_pc"
+    else
+        for d in "$ROOT"/build*/us_pc; do
+            [ -d "$d" ] && { BUILD=$d; break; }
+        done
+    fi
+fi
+# Android 只收 APK，不需要编译目录；桌面端才要求构建目录存在
+if [ "$COLLECT_APK" -eq 0 ]; then
+    [ -n "$BUILD" ] && [ -d "$BUILD" ] || die "找不到构建目录（先编译，或用 --build 指定）"
+fi
+
+# 版本号：显式 > upstream.txt > 兜底
+if [ -z "$VERSION" ] && [ -f "$module/upstream.txt" ]; then
+    VERSION=$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*//p' "$module/upstream.txt" | head -n 1 | tr -d '\r')
+fi
+[ -n "$VERSION" ] || VERSION=1.5.1
+
+[ -n "$DIST" ] || DIST="$ROOT/dist"
+
+say "源码树：$ROOT"
+say "构建目录：$BUILD"
+say "成品目录：$DIST"
+say "版本：$VERSION"
+
+# ── 1. 收集成品 ─────────────────────────────────────────────────────────────
+collect_dist() {
+    case "$DIST" in
+        ""|"/"|"$ROOT") die "成品目录不能是 $DIST" ;;
+    esac
+    rm -rf "$DIST"
+    mkdir -p "$DIST"
+
+    # macOS：Makefile 产出 .app（可执行与 dylib 在 Contents/MacOS，资源在
+    # Contents/Resources）。mkmac.sh 会把东西平铺进 Contents/MacOS，所以这里
+    # 把两个目录摊平合并进 dist/，既自包含又能再打成 .app。
+    src=""
+    if [ -d "$BUILD/sm64coopdx.app/Contents/MacOS" ]; then
+        step "收集成品到 $DIST（从 sm64coopdx.app 摊平）"
+        src="$BUILD/sm64coopdx.app/Contents/MacOS"
+    else
+        step "收集成品到 $DIST"
+    fi
+
+    if [ -n "$src" ]; then
+        cp -R "$src/." "$DIST/"
+        [ -d "$BUILD/sm64coopdx.app/Contents/Resources" ] &&
+            cp -R "$BUILD/sm64coopdx.app/Contents/Resources/." "$DIST/"
+        info "$(ls -1 "$DIST" | wc -l | tr -d ' ') 个顶层条目（含随包 dylib）"
+    else
+        for name in dynos lang mods palettes \
+                    sm64coopdx sm64coopdx.exe sm64coopdx.arm \
+                    coopdx_updater coopdx_updater.exe coop.map; do
+            [ -e "$BUILD/$name" ] || continue
+            cp -R "$BUILD/$name" "$DIST/$name"
+            info "收集 $name"
+        done
+        # 运行期依赖：libdiscord_game_sdk.so / discord_game_sdk.dll /
+        # libcoopnet.dylib / libjuice.*.dylib …名字随平台变，按后缀取。
+        for f in "$BUILD"/*.so "$BUILD"/*.so.* "$BUILD"/*.dll \
+                 "$BUILD"/*.dylib "$BUILD"/*.dylib.*; do
+            [ -f "$f" ] || continue
+            cp "$f" "$DIST/"
+            info "收集依赖 $(basename "$f")"
+        done
+    fi
+
+    # 至少得有一个主程序，否则后面会打出空壳包
+    if [ ! -f "$DIST/sm64coopdx" ] && [ ! -f "$DIST/sm64coopdx.exe" ] \
+       && [ ! -f "$DIST/sm64coopdx.arm" ]; then
+        die "成品目录里没有主程序，构建可能失败了"
+    fi
+
+    # aarch64 上上游把主程序叫 sm64coopdx.arm（TARGET_RPI / ROCKCHIP 分支的
+    # `EXE := $(BUILD_DIR)/sm64coopdx.arm`），但启动器和 platform/*/mk*.sh 都
+    # 按 sm64coopdx 找它 ⇒ 不改名 aarch64 打包直接找不到产物。
+    if [ ! -f "$DIST/sm64coopdx" ] && [ -f "$DIST/sm64coopdx.arm" ]; then
+        mv "$DIST/sm64coopdx.arm" "$DIST/sm64coopdx"
+        info "主程序 sm64coopdx.arm → sm64coopdx（aarch64 上游命名）"
+    fi
+}
+
+# Android：Gradle 产物收进 dist/，文件名带版本便于区分
+collect_apk() {
+    step "收集 APK"
+    list=$(find "$ROOT/platform" -path '*/build/outputs/apk/*' -name '*.apk' 2>/dev/null || true)
+    [ -n "$list" ] || die "没找到 APK，检查 Gradle 输出"
+    mkdir -p "$DIST"
+    printf '%s\n' "$list" | while IFS= read -r apk; do
+        [ -n "$apk" ] || continue
+        cp "$apk" "$DIST/sm64coopdx-iquedx_${VERSION}_$(basename "$apk")"
+        info "$(basename "$apk")"
+    done
+    warn "release APK 默认未签名；要发布请在 Gradle 里配 signingConfig"
+}
+
+# ── 2. 调 platform/ 脚本 ────────────────────────────────────────────────────
+# 所有脚本都吃 (成品目录, 版本号)；输出落点由 IQDX_OUT_ROOT 指到源码树根，
+# 否则包会掉进模块目录（<树>/src/pc/sm64iquedx/）里。
+run_pkg() {
+    IQDX_OUT_ROOT="$ROOT" "$@"
+}
+
+do_package() {
+    case "$1" in
+        no|"") return 0 ;;
+    esac
+
+    if [ ! -d "$DIST" ]; then
+        warn "成品目录不存在，跳过打包：$DIST"
+        return 0
+    fi
+
+    case "$1" in
+        deb)
+            step "打包 .deb"
+            run_pkg sh "$module/platform/DEBIAN/mkdeb.sh" "$DIST" "$VERSION"
+            ;;
+        rpm)
+            step "打包 .rpm"
+            run_pkg sh "$module/platform/rpm/mkrpm.sh" "$DIST" "$VERSION"
+            ;;
+        arch)
+            step "打包 Arch 包"
+            # makepkg 拒绝 root 运行，容器里很常见；-f all 时不该因此整步失败
+            command -v makepkg >/dev/null 2>&1 || { warn "缺少 makepkg，跳过 Arch 包"; return 0; }
+            # PKGBUILD 的 pkgver 是 ${IQDX_VERSION:-默认值}，让包版本跟 upstream.txt 走
+            if ! ( cd "$module/platform/pacman" && IQDX_VERSION="$VERSION" IQDX_OUT_ROOT="$ROOT" makepkg -f --nodeps ); then
+                warn "makepkg 失败（root 下不允许打包），跳过 Arch 包"
+                return 0
+            fi
+            for f in "$module"/platform/pacman/*.pkg.tar.*; do
+                [ -f "$f" ] || continue
+                mv "$f" "$ROOT/"
+                info "已生成 $ROOT/$(basename "$f")"
+            done
+            ;;
+        mac)
+            step "打包 .app / .dmg"
+            run_pkg sh "$module/platform/darwin/mkmac.sh" "$DIST" "$VERSION"
+            ;;
+        setup)
+            step "打包 Windows 安装向导"
+            # ISCC.exe 是原生 Windows 程序，别让非 Windows 主机看到一句
+            # 「找不到 ISCC」就去查工具链
+            case "$(uname -s)" in
+                MINGW*|MSYS*|CYGWIN*) ;;
+                *) die "安装向导只能在 Windows 上打（ISCC.exe 是 Windows 程序）；其他系统用 -f zip" ;;
+            esac
+            run_pkg sh "$module/platform/windows/mkexe.sh" "$DIST" "$VERSION"
+            ;;
+        zip)
+            step "打包便携 zip"
+            run_pkg sh "$module/platform/portable/mkzip.sh" "$DIST" "$VERSION"
+            ;;
+        other)
+            step "其他发行版"
+            info "成品已就绪：$DIST"
+            info "装到 /opt/sm64coopdx-iquedx 并加启动器："
+            info "  sudo mkdir -p /opt/sm64coopdx-iquedx && sudo cp -a $DIST/. /opt/sm64coopdx-iquedx/"
+            info "  sudo sh $module/platform/freedesktop/install.sh"
+            ;;
+        *)
+            die "未知格式：$1（auto|all|deb|rpm|arch|mac|setup|zip|no）"
+            ;;
+    esac
+}
+
+# all：本机能打几种就打几种，缺工具只警告不中断（CI 没装 rpmbuild 也不该炸）
+package_all() {
+    case "$(uname -s)" in
+        Darwin)
+            do_package mac
+            ;;
+        MINGW*|MSYS*|CYGWIN*)
+            if sh "$module/platform/windows/mkexe.sh" --check >/dev/null 2>&1; then
+                do_package setup
+            else
+                warn "找不到 ISCC.exe（Inno Setup），跳过安装向导"
+            fi
+            ;;
+        *)
+            if command -v dpkg-deb >/dev/null 2>&1; then do_package deb; else warn "没有 dpkg-deb，跳过 .deb"; fi
+            if command -v rpmbuild >/dev/null 2>&1; then do_package rpm; else warn "没有 rpmbuild，跳过 .rpm"; fi
+            if command -v makepkg  >/dev/null 2>&1; then do_package arch; else warn "没有 makepkg，跳过 Arch 包"; fi
+            ;;
+    esac
+    if command -v zip >/dev/null 2>&1; then
+        do_package zip
+    else
+        warn "没有 zip，跳过便携压缩包"
+    fi
+}
+
+# auto：按本机发行版挑一种（和旧 install.sh 的 detect_package 一致）
+detect_package() {
+    case "$(uname -s)" in
+        Darwin)               echo mac; return ;;
+        MINGW*|MSYS*|CYGWIN*) echo zip; return ;;
+    esac
+
+    id=""
+    like=""
+    if [ -r /etc/os-release ]; then
+        id=$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"' | head -n 1)
+        like=$(sed -n 's/^ID_LIKE=//p' /etc/os-release | tr -d '"' | head -n 1)
+    fi
+    case "$id $like" in
+        *debian*|*ubuntu*|*mint*|*pop*)                 echo deb; return ;;
+        *arch*|*manjaro*|*endeavouros*)                 echo arch; return ;;
+        *fedora*|*rhel*|*centos*|*rocky*|*almalinux*|*suse*) echo rpm; return ;;
+    esac
+
+    if command -v dpkg-deb >/dev/null 2>&1; then echo deb
+    elif command -v rpmbuild >/dev/null 2>&1; then echo rpm
+    elif command -v makepkg >/dev/null 2>&1; then echo arch
+    else echo other
+    fi
+}
+
+# ── 3. 执行 ─────────────────────────────────────────────────────────────────
+if [ "$COLLECT_APK" -eq 1 ]; then
+    collect_apk
+else
+    collect_dist
+fi
+
+case "$FORMAT" in
+    auto)  do_package "$(detect_package)" ;;
+    all)   package_all ;;
+    *)     do_package "$FORMAT" ;;
+esac
+
+step "完成"
+info "成品目录：$DIST"
+ls -1 "$ROOT"/*.deb "$ROOT"/*.rpm "$ROOT"/*.pkg.tar.* "$ROOT"/*.dmg \
+      "$ROOT"/*.pkg "$ROOT"/*.exe "$ROOT"/*.zip 2>/dev/null || true

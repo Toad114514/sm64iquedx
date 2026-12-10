@@ -1,0 +1,25 @@
+diff --git a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -499,6 +499,8 @@ BIN_DIRS := bin bin/$(VERSION)
+ 
+ # PC files
+ SRC_DIRS += src/pc src/pc/gfx src/pc/audio src/pc/controller src/pc/fs src/pc/fs/packtypes src/pc/mods src/pc/dev src/pc/network src/pc/network/packets src/pc/network/socket src/pc/network/coopnet src/pc/utils src/pc/utils/miniz src/pc/djui src/pc/lua src/pc/lua/utils src/pc/os
++# iQue (Chinese) text pack module (sources live in its src/ subdirectory)
++SRC_DIRS += src/pc/sm64iquedx/src
+ 
+ ifeq ($(TARGET_ANDROID),1)
+   SRC_DIRS += platform/android include/android_execinfo
+@@ -793,6 +795,12 @@ else
+   BACKEND_LDFLAGS += `$(SDLCONFIG) --libs`
+ endif
+ 
++ifeq ($(WINDOWS_BUILD),1)
++  # mingw-w64 头文件默认的 _WIN32_WINNT 低于 0x0600，gfx_sdl.c 调用的
++  # SetProcessDPIAware 因此拿不到声明，在新版 gcc 下报隐式声明错误。
++  C_DEFINES += -DWINVER=0x0601 -D_WIN32_WINNT=0x0601
++endif
++
+ C_DEFINES += $(foreach d,$(DEFINES),-D$(d))
+ DEF_INC_CFLAGS := $(foreach i,$(INCLUDE_DIRS),-I$(i)) $(C_DEFINES)
+ 
