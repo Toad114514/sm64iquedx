@@ -238,6 +238,20 @@ sh install.sh --dry-run                      # 只打印计划；树已存在时
    `setup`（仅 Windows，需要 `ISCC.exe`）/ `zip`。`all` 是「本机能打几种打
    几种」，缺工具只警告；`auto` 按发行版挑一种。
 
+macOS 还多一道，而且跑两次：`collect_dist` 收成品时一次（便携 zip 那份摊平
+目录不走 `mkmac.sh`，不补的话它自己就是坏包），`mkmac.sh` 建好 `.app` 之后
+再一次（幂等，第二次报「新收进 0 个」）。两次都调
+`platform/darwin/fix_dylibs.sh`，把主程序和随包 dylib 里仍指向 Homebrew
+绝对路径的依赖（`/opt/homebrew/opt/<formula>/lib/...`）拷进同一目录并改写成
+`@executable_path/...`，再统一重签。
+
+理由：上游 `Makefile` 里那几条 `install_name_tool` 是按 **死版本号** 改写的
+（`libGLEW.2.2.0`、`opt/sdl2`），而 brew 装出来的 dylib 记的是它自己的 opt
+路径 —— glew 一升到 2.3、sdl2 换成 `sdl2-compat`，两条 `-change` 全落空，
+产物就带着绝对路径出包，换台机器 dyld 直接找不到库。`fix_dylibs.sh` 不信任何
+硬编码名字，按 `otool -L` 的实际结果逐个补（并递归处理随包 dylib 自己的依赖，
+`sdl2-compat` 就依赖 `libSDL3.0.dylib`），补不齐就退出非 0，不把废包打出去。
+
 ```sh
 sh tools/package.sh -f all
 sh tools/package.sh -f deb                      # 只出 .deb
@@ -270,7 +284,8 @@ windows / macOS arm64+intel / android），每个都是同一个形状：
 
 流水线里不放任何离线自测：那些脚本测的是仓库本身而不是产物，要跑就在本机跑。
 保留在流水线里的断言只有产物级的几条：aarch64 的 `.deb` 架构必须是 `arm64`、
-macOS 的 `.app` 不能链回 brew 的库。
+macOS 的 `.app` 不能链回 brew 的库（按包里**每个** Mach-O 文件扫，并且每条
+`@executable_path` 引用都必须真的指向包内已有的文件）。
 
 另有一条独立的 `.github/workflows/preflight.yml`：每周一（以及改了 `patches/`、
 `install.sh`、`tools/patch.sh`、`upstream.txt`、`tools/preflight.sh` 时）跑

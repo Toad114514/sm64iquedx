@@ -409,22 +409,39 @@ jobs:
           PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
         run: gmake OSX_BUILD=1 -j"$(sysctl -n hw.ncpu)"
 
-      # 链回 brew 的库意味着换台机器就跑不起来，这是产物级断言，留着
+      # 上游 Makefile 的 install_name_tool 按死版本号改写（libGLEW.2.2.0、opt/sdl2），
+      # brew 一升级就漏。先由模块脚本按 otool 实况补齐（含随包 dylib 的递归依赖），
+      # 再用下面的断言当外部 oracle 复核 —— 自己验自己等于没验。
+      - name: 补齐 .app 的 dylib 依赖
+        working-directory: sm64coopdx
+        run: sh src/pc/sm64iquedx/platform/darwin/fix_dylibs.sh build/us_pc/sm64coopdx.app
+
+      # 链回 brew / 任意包外绝对路径意味着换台机器就跑不起来，这是产物级断言，留着
       - name: 检查 .app 自包含（不能链回 brew）
         working-directory: sm64coopdx
         run: |
           app=build/us_pc/sm64coopdx.app/Contents/MacOS
           ls -l "$app"
           brew_prefix=$(brew --prefix)
-          bad=$(otool -L "$app/sm64coopdx" | grep -E "$brew_prefix/(lib|opt)" || true)
-          if [ -n "$bad" ]; then
-            echo "::error::可执行文件还链着 brew 里的库（换台机器跑不起来）："
-            printf '%s\n' "$bad"
+          bad=$(mktemp)
+          for f in "$app"/*; do
+            [ -f "$f" ] || continue
+            file "$f" | grep -q 'Mach-O' || continue
+            otool -L "$f" | grep -E "$brew_prefix/(lib|opt)" | sed "s|^|$(basename "$f") → |" >> "$bad" || true
+            # 每一条 @executable_path 依赖都必须真的在包内，名字叫什么无所谓
+            otool -L "$f" | sed -n 's/^[[:space:]]*\(@executable_path\/[^ ]*\).*/\1/p' |
+              while IFS= read -r dep; do
+                [ -f "$app/${dep#@executable_path/}" ] ||
+                  echo "$(basename "$f") → $dep（包内缺文件）" >> "$bad"
+              done
+          done
+          if [ -s "$bad" ]; then
+            echo "::error::.app 还不够自包含（换台机器跑不起来）："
+            cat "$bad"
             exit 1
           fi
-          for lib in libSDL2.dylib libGLEW.dylib; do
-            [ -s "$app/$lib" ] || { echo "::error::.app 缺 $lib"; exit 1; }
-          done
+          codesign --verify --deep --strict build/us_pc/sm64coopdx.app ||
+            echo "::warning::.app 签名校验没过（arm64 上可能起不来）"
           file "$app/sm64coopdx"
 
       - name: 打包（dmg + 便携 zip）

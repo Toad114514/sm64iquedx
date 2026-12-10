@@ -179,6 +179,14 @@ collect_dist() {
         mv "$DIST/sm64coopdx.arm" "$DIST/sm64coopdx"
         info "主程序 sm64coopdx.arm → sm64coopdx（aarch64 上游命名）"
     fi
+
+    # macOS：成品目录（尤其便携 zip 那份摊平目录，它不走 mkmac.sh）同样要自包含。
+    # 上游 Makefile 的 install_name_tool 按死版本号改写，brew 一升级就漏，这里
+    # 按 otool 的实际结果补齐。mkmac.sh 建 .app 时还会再跑一遍（幂等）。
+    if [ "$(uname -s)" = Darwin ] && [ -f "$module/platform/darwin/fix_dylibs.sh" ]; then
+        sh "$module/platform/darwin/fix_dylibs.sh" "$DIST" ||
+            die "dylib 绑定失败：$DIST 里仍有指向包外的库引用"
+    fi
 }
 
 # Android：Gradle 产物收进 dist/，文件名带版本便于区分

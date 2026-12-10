@@ -263,6 +263,23 @@ just calls it (and only builds first when you asked for a build).
    format this host can produce", missing tools only warn; `auto` picks one from
    the distribution.
 
+On macOS there is one extra step, run twice: once when `collect_dist` gathers
+the artefacts (the portable zip ships that flat directory and never goes through
+`mkmac.sh`, so it would be broken on its own), once after `mkmac.sh` has built
+the `.app` (idempotent — the second run reports "0 new"). Both call
+`platform/darwin/fix_dylibs.sh`, which copies every dependency of the executable
+(and of the bundled dylibs, recursively) that still points at an absolute
+Homebrew path (`/opt/homebrew/opt/<formula>/lib/...`) into the same directory,
+rewrites it to `@executable_path/...` and re-signs the lot.
+Why: the upstream `Makefile` rewrites those paths with **hard-coded version
+numbers** (`libGLEW.2.2.0`, `opt/sdl2`), while a brew dylib records its own opt
+path as its install name — once glew moves to 2.3 and sdl2 becomes
+`sdl2-compat`, both `-change` calls miss and the artefact ships with absolute
+paths that dyld cannot resolve on any other machine. `fix_dylibs.sh` trusts no
+hard-coded name: it walks the real `otool -L` output, follows the bundled
+dylibs' own dependencies (`sdl2-compat` pulls `libSDL3.0.dylib`), and exits
+non-zero rather than produce a package that only runs where it was built.
+
 ```sh
 sh tools/package.sh -f all
 sh tools/package.sh -f deb                      # .deb only
@@ -304,7 +321,8 @@ windows, macOS arm64+intel, android), all sharing the same shape:
 No offline self-tests run in CI: they test the repository, not the artefacts;
 run them locally. The only assertions kept are artefact-level ones: the aarch64
 `.deb` architecture must be `arm64`, and the macOS `.app` must not link against
-brew libraries.
+brew libraries (checked over every Mach-O file in the bundle, and every
+`@executable_path` reference must resolve to a file that is actually there).
 
 There is also a separate `.github/workflows/preflight.yml`: every Monday (and
 whenever `patches/`, `install.sh`, `tools/patch.sh`, `upstream.txt` or

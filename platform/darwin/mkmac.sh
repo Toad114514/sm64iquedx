@@ -149,6 +149,21 @@ if ! lint_plist "$app/Contents/Info.plist"; then
     exit 1
 fi
 
+# 让 .app 自包含。上游 Makefile 自己会拷 libSDL2/libGLEW 再 install_name_tool，
+# 但那是写死版本号的（libGLEW.2.2.0、opt/sdl2），而 brew 里 dylib 的 install
+# name 记的是 /opt/homebrew/opt/<formula>/lib/...：glew 一升到 2.3、sdl2 换成
+# sdl2-compat，两条 -change 全落空，产物就带着绝对路径出包，换台机器 dyld 找不到。
+# 这里按 otool 的实际结果补齐（含随包 dylib 自己的依赖并重签）；失败就不出包，
+# 否则交出去的是「只有本机能跑」的废包。
+# 放在 plist/图标之后、签名之前：脚本自己会给 .app 签一次，bundle 不完整时那次
+# 签名会被 codesign 拒。
+if [ -f "$here/fix_dylibs.sh" ]; then
+    if ! sh "$here/fix_dylibs.sh" "$app"; then
+        echo "dylib 绑定失败，放弃打包" >&2
+        exit 1
+    fi
+fi
+
 # Apple Silicon 上未签名的 arm64 可执行文件会被内核直接拒绝，ad-hoc 签名即可；
 # 这不是公证（notarization），从网上下载的包仍会被 Gatekeeper 拦一次。
 if command -v codesign >/dev/null 2>&1; then
