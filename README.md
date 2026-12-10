@@ -8,6 +8,7 @@
 
 <img src="./screenshot/title.png" width="800"/>   
 
+<br>
 
 <img alt="sm64coopdx" src="https://img.shields.io/badge/sm64coopdx-v1.5.1-1f6febe">
 <img alt="ique" src="https://img.shields.io/badge/iQue_Rom-Support-yellow">
@@ -54,18 +55,15 @@
 
 ## 编译
 
-一键安装（在模块仓库根目录运行，脚本会问你要什么）：
+细节一键全自动
 
 ```bash
 git clone https://github.com/toad114514/sm64iquedx && cd sm64iquedx
 sh install.sh
+# 根据你的需要脚本会补全依赖，克隆上游，然后打补丁编译，最后出包
 ```
 
-它依次做：问平台 / 上游 / djui\_modern / 编译 / 打包 → 检查构建依赖（缺的会在你
-确认后代装）→ 把上游克隆到 `./upstream` 并放入本模块 → 调 `tools/patch.sh` 打补丁
-→ `make` → 按需要调 `tools/package.sh` 出包。之后不再干别的。
-
-不想被问就全给参数：
+默认会先询问一下你的需求，也可加入参数来快速编译
 
 ```bash
 sh install.sh -y                             # 桌面 + 汉化上游 + 编译，不出包
@@ -73,7 +71,21 @@ sh install.sh -a -y                          # Android（额外要求 SDK + NDK�
 sh install.sh -d -y -p auto                  # 再加 djui_modern，并按本机自动出包
 sh install.sh --dir ~/sm64coopdx --no-build  # 只往已有源码树里装模块和补丁
 sh install.sh --dry-run                      # 只打印计划 + 验补丁，不写盘
+
+sh install.sh --help                         # 更多参数欢迎 help 查询 eee
 ```
+
+## 从 Arch User Repo 构建（目前不可用）
+
+**（对不起最近AUR还是不给开放注册加上作者没账户所以不可用，你们这群十八码的别往AUR投毒了我求你们了。）**
+
+```bash
+yay -S sm64iquedx-git
+```
+
+仅适用于 Arch 系 Linux（Arch/Manjaro/CachyOS），默认构建 **汉化上游+djui_modern+UI Patch** 的变体  
+
+## 从已有源码树编译
 
 也可以自己准备源码树，只叠补丁（重复执行安全）：
 
@@ -86,13 +98,11 @@ sh src/pc/sm64iquedx/tools/patch.sh --root .   # 打补丁
 make -j"$(nproc)"                              # 编译
 ```
 
-给 Android 树打补丁用 `--android`；装过 [djui\_modern](https://github.com/Shangshanruo666/djui_modern)
-的树加 `--djui_modern`，并且**必须**用汉化上游。补丁脚本还有 `--dry-run`（只检查
-不写盘）、`--revert`（回滚）、`--strict`（只认 `git apply` 的精确匹配），完整列表见
-`sh src/pc/sm64iquedx/tools/patch.sh --help`。
+给 Android 树打补丁用 `--android`  
+装过 [djui\_modern](https://github.com/Shangshanruo666/djui_modern) 的树加 `--djui_modern`，（**必须**用汉化上游）  
+补丁脚本还有 `--dry-run`（只检查不写盘）、`--revert`（回滚），完整列表见 `sh src/pc/sm64iquedx/tools/patch.sh --help`
 
-想直接出安装包（`.deb` / `.rpm` / `PKGBUILD` / `.dmg` / `setup.exe` / 便携 zip），
-编译完再跑（`install.sh -p` 也会替你调它）：
+最后可以选择是否打包（或者 `install.sh -p`）：
 
 ```bash
 sh src/pc/sm64iquedx/tools/package.sh -f all    # 本机装了几种打包工具就出几种
@@ -101,8 +111,12 @@ sh src/pc/sm64iquedx/tools/package.sh -f deb    # 只要 .deb
 
 成品在源码树根的 `dist/`。缺工具只会警告跳过，不会中断。
 
-也可以 fork 后用 GitHub Actions 自己编译，或到上善若的汉化群 <https://qm.qq.com/q/twjhRVjgWs> 找我要成品  
-*（为控制国内马里奥圈小鬼数量不直接发布）*。
+## 其他途径
+
+可 fork 后使用用 GitHub Actions 自己编译，已添加几个有意思的开关可构建不同变体
+
+或到上善若的汉化群 <https://qm.qq.com/q/twjhRVjgWs> 获取成品，同时那里也有热心的管理员和一群沙雕的sm64网友会帮助你解决问题  
+*（为控制国内马里奥圈小鬼数量不会在本仓库发布 Releases）*。
 
 ## 提交 Issue
 
