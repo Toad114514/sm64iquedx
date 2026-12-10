@@ -19,10 +19,16 @@ name: Build
 # 打包失败不算流程失败：哪个格式出错就发一条 warning 跳过它，别的格式照常出；
 # artifact 只上传真正产出来的文件，一个都没出来就跳过上传（也留一条 warning）。
 #
-# Arch 包（.pkg.tar.zst）由 linux job 里一个 archlinux 容器单独打：ubuntu 没有
-# makepkg，而 makepkg 又拒绝 root，所以只能在容器里建普通用户跑。aarch64 用同
-# 一个容器的 arm64 版镜像 —— makepkg 的 CARCH 跟着宿主机走，包里的 arch 字段
-# 自然是 aarch64，不需要额外参数。
+# 每个包一件 artifact（sm64iquedx-<平台>-<架构>-<格式>），不是全部塞进一件。
+# GitHub 的 artifact 自己就是一个 zip，全塞一起就变成几百 MB 的大包，想只下
+# .deb 也得整包拖下来。
+#
+# Arch 包（.pkg.tar.zst）由 linux job 里一个 Arch 容器单独打：ubuntu 没有
+# makepkg，而 makepkg 又拒绝 root，所以只能在容器里建普通用户跑。
+#   x86_64 → archlinux:latest（官方镜像，只有 amd64）
+#   aarch64 → menci/archlinuxarm:base-devel（官方没有 arm64 manifest，
+#             `archlinux:latest` 在 arm runner 上直接报 no matching manifest）
+# 两个镜像的 CARCH 都跟着宿主机走，包里的 arch 字段自然是 x86_64 / aarch64。
 #
 # 编译选项由 workflow_dispatch 的输入拼出（见下面 on / env）：
 #   上游        汉化版 | 原版
@@ -176,10 +182,21 @@ jobs:
           if ! docker run --rm \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/w" -w /w archlinux:latest bash -euc '
-              # 新容器第一次用 pacman 必须先建 keyring，否则包签名校验直接失败
-              pacman-key --init >/dev/null
-              pacman-key --populate archlinux >/dev/null
-              pacman -Sy --noconfirm --needed base-devel zip >/dev/null
+              # 镜像里的 keyring 一般是建好的（每日重建），没有才补
+              if [ ! -s /etc/pacman.d/gnupg/trustdb.gpg ]; then
+                pacman-key --init >/dev/null
+                pacman-key --populate archlinux >/dev/null
+              fi
+              # pacman 7 下载时会切到沙箱用户（Landlock），容器里未必允许：
+              #   error: restricting filesystem access failed …
+              # 撞上就把下载沙箱关掉重来一次（DisableSandbox 得写在 [options] 段）。
+              pacman -Sy --noconfirm --needed base-devel zip ||
+                { sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf &&
+                  pacman -Sy --noconfirm --needed base-devel zip; }
+              # 装不上就当场失败。不拦的话 package.sh 会「缺少 makepkg，跳过
+              # Arch 包」然后退 0，看着像打过了，实际一个包都没出。
+              command -v makepkg >/dev/null ||
+                { echo "容器里没有 makepkg（pacman 装 base-devel 失败）" >&2; exit 1; }
               # makepkg 拒绝 root
               useradd -m builder
               chown -R builder /w
@@ -190,34 +207,72 @@ jobs:
           fi
 
       # 上传只能捡真实存在的文件：上面几个格式各失败各的，这里统一看一眼还剩什么。
+      # 每个格式记一个 IQDX_FILE_<格式>，后面按它各传一件 artifact。
+      # 路径写成「相对工作区」的样子（sm64coopdx/xxx）：Windows 那个 job 的 shell
+      # 是 msys2，$PWD 会变成 /d/a/...，Node 那边认不了。
       - name: 汇总产物
         working-directory: sm64coopdx
         run: |
-          files=$(ls -1 ./*.deb ./*.rpm ./*.pkg.tar.* ./*.zip 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
-            echo "本次产出："
-            printf '%s\n' "$files"
-          elif [ "$IQDX_PKG_LINUX" = 'true' ]; then
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "::warning::所有格式都打包失败，没有可上传的产物"
-          else
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "打包开关已关闭，不上传 artifact"
+          picked=0
+          take() {
+            label=$1; var=$2; glob=$3
+            set -- $glob
+            if [ "$#" -eq 0 ] || [ ! -f "$1" ]; then return 0; fi
+            echo "IQDX_FILE_$var=sm64coopdx/$(basename "$1")" >> "$GITHUB_ENV"
+            picked=$((picked + 1))
+            echo "  $label → $1"
+            [ "$#" -le 1 ] || echo "::warning::$label 产出 $# 份，只上传第一份：$1"
+          }
+          take '.deb'         DEB  './*.deb'
+          take '.rpm'         RPM  './*.rpm'
+          take 'Arch 包'      ARCH './*.pkg.tar.*'
+          take '便携 zip'     ZIP  './*.zip'
+          if [ "$picked" -eq 0 ]; then
+            if [ "$IQDX_PKG_LINUX" = 'true' ]; then
+              echo "::warning::所有格式都打包失败，没有可上传的产物"
+            else
+              echo "打包开关已关闭，不上传 artifact"
+            fi
           fi
+          echo "本次共 $picked 个产物"
 
-      - name: 上传
-        if: env.IQDX_ARTIFACTS == 'yes'
+      # 一件包一件 artifact。if-no-files-found: warn 而不是 error —— 少数文件
+      # 在上一步和这一步之间不见了不值得让整个 job 变红。
+      - name: 上传 .deb
+        if: env.IQDX_FILE_DEB != ''
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-linux-x86_64
+          name: sm64iquedx-linux-x86_64-deb
+          path: ${{ env.IQDX_FILE_DEB }}
           if-no-files-found: warn
           retention-days: 14
-          path: |
-            sm64coopdx/*.deb
-            sm64coopdx/*.rpm
-            sm64coopdx/*.pkg.tar.*
-            sm64coopdx/*.zip
+
+      - name: 上传 .rpm
+        if: env.IQDX_FILE_RPM != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-x86_64-rpm
+          path: ${{ env.IQDX_FILE_RPM }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 上传 Arch 包
+        if: env.IQDX_FILE_ARCH != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-x86_64-arch
+          path: ${{ env.IQDX_FILE_ARCH }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 上传便携 zip
+        if: env.IQDX_FILE_ZIP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-x86_64-portable
+          path: ${{ env.IQDX_FILE_ZIP }}
+          if-no-files-found: warn
+          retention-days: 14
 
   # ── Linux aarch64 ───────────────────────────────────────────────────────────
   build-linux-arm:
@@ -294,16 +349,32 @@ jobs:
           done
           [ -z "$failed" ] || echo "::warning::以下格式打包失败，已跳过（编译产物本身没问题）：$failed"
 
+      # 官方 `archlinux` 镜像只有 amd64 manifest，arm runner 上 `docker run` 直接报
+      # `no matching manifest for linux/arm64/v8`。ArchLinuxARM 没有官方镜像，用
+      # menci/archlinuxarm（每日重建，多架构，base-devel 已装好）。它的 keyring 叫
+      # archlinuxarm 而不是 archlinux，所以这里不写死名字、只补没初始化过的。
       - name: 打包 Arch（arm64 镜像，makepkg 的 CARCH 就是 aarch64）
         if: env.IQDX_PKG_LINUX == 'true'
         working-directory: sm64coopdx
         run: |
           if ! docker run --rm \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-            -v "$PWD:/w" -w /w archlinux:latest bash -euc '
-              pacman-key --init >/dev/null
-              pacman-key --populate archlinux >/dev/null
-              pacman -Sy --noconfirm --needed base-devel zip >/dev/null
+            -v "$PWD:/w" -w /w menci/archlinuxarm:base-devel bash -euc '
+              # 镜像每日重建，keyring 通常已经建好；没建才补。ArchLinuxARM 的
+              # keyring 叫 archlinuxarm，官方 Arch 叫 archlinux，两个都试一次。
+              if [ ! -s /etc/pacman.d/gnupg/trustdb.gpg ]; then
+                pacman-key --init >/dev/null
+                pacman-key --populate archlinux >/dev/null 2>&1 || true
+                pacman-key --populate archlinuxarm >/dev/null 2>&1 || true
+              fi
+              # pacman 7 的下载沙箱（Landlock）在容器里未必可用，撞上就关掉重来
+              pacman -Sy --noconfirm --needed base-devel zip ||
+                { sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf &&
+                  pacman -Sy --noconfirm --needed base-devel zip; }
+              # 装不上就当场失败 —— 否则 package.sh 会「缺少 makepkg，跳过」退 0
+              command -v makepkg >/dev/null ||
+                { echo "容器里没有 makepkg（pacman 装 base-devel 失败）" >&2; exit 1; }
+              # makepkg 拒绝 root
               useradd -m builder
               chown -R builder /w
               su builder -c "sh src/pc/sm64iquedx/tools/package.sh -f arch"
@@ -331,30 +402,54 @@ jobs:
       - name: 汇总产物
         working-directory: sm64coopdx
         run: |
-          files=$(ls -1 ./*.deb ./*.pkg.tar.* ./*.zip 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
-            echo "本次产出："
-            printf '%s\n' "$files"
-          elif [ "$IQDX_PKG_LINUX" = 'true' ]; then
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "::warning::所有格式都打包失败，没有可上传的产物"
-          else
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "打包开关已关闭，不上传 artifact"
+          picked=0
+          take() {
+            label=$1; var=$2; glob=$3
+            set -- $glob
+            if [ "$#" -eq 0 ] || [ ! -f "$1" ]; then return 0; fi
+            echo "IQDX_FILE_$var=sm64coopdx/$(basename "$1")" >> "$GITHUB_ENV"
+            picked=$((picked + 1))
+            echo "  $label → $1"
+            [ "$#" -le 1 ] || echo "::warning::$label 产出 $# 份，只上传第一份：$1"
+          }
+          take '.deb'     DEB  './*.deb'
+          take 'Arch 包'  ARCH './*.pkg.tar.*'
+          take '便携 zip' ZIP  './*.zip'
+          if [ "$picked" -eq 0 ]; then
+            if [ "$IQDX_PKG_LINUX" = 'true' ]; then
+              echo "::warning::所有格式都打包失败，没有可上传的产物"
+            else
+              echo "打包开关已关闭，不上传 artifact"
+            fi
           fi
+          echo "本次共 $picked 个产物"
 
-      - name: 上传
-        if: env.IQDX_ARTIFACTS == 'yes'
+      - name: 上传 .deb
+        if: env.IQDX_FILE_DEB != ''
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-linux-aarch64
+          name: sm64iquedx-linux-aarch64-deb
+          path: ${{ env.IQDX_FILE_DEB }}
           if-no-files-found: warn
           retention-days: 14
-          path: |
-            sm64coopdx/*.deb
-            sm64coopdx/*.pkg.tar.*
-            sm64coopdx/*.zip
+
+      - name: 上传 Arch 包
+        if: env.IQDX_FILE_ARCH != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-aarch64-arch
+          path: ${{ env.IQDX_FILE_ARCH }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 上传便携 zip
+        if: env.IQDX_FILE_ZIP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-linux-aarch64-portable
+          path: ${{ env.IQDX_FILE_ZIP }}
+          if-no-files-found: warn
+          retention-days: 14
 
   # ── Windows x86_64 ──────────────────────────────────────────────────────────
   build-windows:
@@ -448,29 +543,44 @@ jobs:
       - name: 汇总产物
         working-directory: sm64coopdx
         run: |
-          files=$(ls -1 ./*.exe ./*.zip 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
-            echo "本次产出："
-            printf '%s\n' "$files"
-          elif [ "$IQDX_PKG_WINDOWS" = 'true' ]; then
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "::warning::所有格式都打包失败，没有可上传的产物"
-          else
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "打包开关已关闭，不上传 artifact"
+          picked=0
+          take() {
+            label=$1; var=$2; glob=$3
+            set -- $glob
+            if [ "$#" -eq 0 ] || [ ! -f "$1" ]; then return 0; fi
+            echo "IQDX_FILE_$var=sm64coopdx/$(basename "$1")" >> "$GITHUB_ENV"
+            picked=$((picked + 1))
+            echo "  $label → $1"
+            [ "$#" -le 1 ] || echo "::warning::$label 产出 $# 份，只上传第一份：$1"
+          }
+          take '安装向导 setup.exe' SETUP './*.exe'
+          take '便携 zip'          ZIP   './*.zip'
+          if [ "$picked" -eq 0 ]; then
+            if [ "$IQDX_PKG_WINDOWS" = 'true' ]; then
+              echo "::warning::所有格式都打包失败，没有可上传的产物"
+            else
+              echo "打包开关已关闭，不上传 artifact"
+            fi
           fi
+          echo "本次共 $picked 个产物"
 
-      - name: 上传
-        if: env.IQDX_ARTIFACTS == 'yes'
+      - name: 上传安装向导
+        if: env.IQDX_FILE_SETUP != ''
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-windows-x86_64
+          name: sm64iquedx-windows-x86_64-setup
+          path: ${{ env.IQDX_FILE_SETUP }}
           if-no-files-found: warn
           retention-days: 14
-          path: |
-            sm64coopdx/*.exe
-            sm64coopdx/*.zip
+
+      - name: 上传便携 zip
+        if: env.IQDX_FILE_ZIP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-windows-x86_64-portable
+          path: ${{ env.IQDX_FILE_ZIP }}
+          if-no-files-found: warn
+          retention-days: 14
 
   # ── macOS ───────────────────────────────────────────────────────────────────
   build-macos:
@@ -612,30 +722,44 @@ jobs:
       - name: 汇总产物
         working-directory: sm64coopdx
         run: |
-          files=$(ls -1 ./*.dmg ./*.pkg ./*.zip 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
-            echo "本次产出："
-            printf '%s\n' "$files"
-          elif [ "$IQDX_PKG_MACOS" = 'true' ]; then
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "::warning::所有格式都打包失败，没有可上传的产物"
-          else
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
-            echo "打包开关已关闭，不上传 artifact"
+          picked=0
+          take() {
+            label=$1; var=$2; glob=$3
+            set -- $glob
+            if [ "$#" -eq 0 ] || [ ! -f "$1" ]; then return 0; fi
+            echo "IQDX_FILE_$var=sm64coopdx/$(basename "$1")" >> "$GITHUB_ENV"
+            picked=$((picked + 1))
+            echo "  $label → $1"
+            [ "$#" -le 1 ] || echo "::warning::$label 产出 $# 份，只上传第一份：$1"
+          }
+          take 'dmg'      DMG './*.dmg'
+          take '.app zip' ZIP './*.zip'
+          if [ "$picked" -eq 0 ]; then
+            if [ "$IQDX_PKG_MACOS" = 'true' ]; then
+              echo "::warning::所有格式都打包失败，没有可上传的产物"
+            else
+              echo "打包开关已关闭，不上传 artifact"
+            fi
           fi
+          echo "本次共 $picked 个产物"
 
-      - name: 上传
-        if: env.IQDX_ARTIFACTS == 'yes'
+      - name: 上传 dmg
+        if: env.IQDX_FILE_DMG != ''
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-macos-${{ matrix.arch }}
+          name: sm64iquedx-macos-${{ matrix.arch }}-dmg
+          path: ${{ env.IQDX_FILE_DMG }}
           if-no-files-found: warn
           retention-days: 14
-          path: |
-            sm64coopdx/*.dmg
-            sm64coopdx/*.pkg
-            sm64coopdx/*.zip
+
+      - name: 上传 .app 的 zip
+        if: env.IQDX_FILE_ZIP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm64iquedx-macos-${{ matrix.arch }}-app
+          path: ${{ env.IQDX_FILE_ZIP }}
+          if-no-files-found: warn
+          retention-days: 14
 
   # ── Android ─────────────────────────────────────────────────────────────────
   build-android:
@@ -727,21 +851,19 @@ jobs:
       - name: 汇总产物
         working-directory: sm64coopdx
         run: |
-          files=$(ls -1 dist/*.apk 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            echo "IQDX_ARTIFACTS=yes" >> "$GITHUB_ENV"
-            echo "本次产出："
-            printf '%s\n' "$files"
+          apk=$(ls -1 ./dist/*.apk 2>/dev/null | head -n 1 || true)
+          if [ -n "$apk" ]; then
+            echo "IQDX_FILE_APK=sm64coopdx/$(basename "$apk")" >> "$GITHUB_ENV"
+            echo "  apk → $apk"
           else
-            echo "IQDX_ARTIFACTS=no" >> "$GITHUB_ENV"
             echo "::warning::没有产出 APK，跳过上传"
           fi
 
-      - name: 上传
-        if: env.IQDX_ARTIFACTS == 'yes'
+      - name: 上传 APK
+        if: env.IQDX_FILE_APK != ''
         uses: actions/upload-artifact@v4
         with:
-          name: sm64iquedx-android
+          name: sm64iquedx-android-apk
+          path: ${{ env.IQDX_FILE_APK }}
           if-no-files-found: warn
           retention-days: 14
-          path: sm64coopdx/dist/*.apk

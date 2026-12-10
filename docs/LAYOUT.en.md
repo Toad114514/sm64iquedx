@@ -335,18 +335,26 @@ windows, macOS arm64+intel, android), all sharing the same shape:
 5. Build.
 6. Package — whether to package at all is controlled by the `package_linux` /
    `package_windows` / `package_macos` dispatch switches (absent on push / PR,
-   where they default to on). The Linux Arch package runs inside an archlinux
-   container, because `makepkg` refuses to run as root.
-7. Upload the artifact.
+   where they default to on). The Linux Arch package runs inside an Arch
+   container, because `makepkg` refuses to run as root: x86_64 uses the official
+   `archlinux:latest`, aarch64 uses `menci/archlinuxarm:base-devel` — the
+   official image only publishes an amd64 manifest, so `docker run` on an arm
+   runner fails with `no matching manifest for linux/arm64/v8`.
+7. Upload the artefacts: **one artefact per package**, not one bundle for all.
 
 Packaging runs **one format at a time**: if one format is missing its tool or the
 script errors out, it emits a `::warning::` and is skipped while the other
 formats still get produced, so the job does not go red (the build artefact is
 fine; what is missing is an installer). The upload step only looks at files that
 really exist and skips itself entirely when none were produced (with a warning).
+
 Artifact names no longer carry the old `-cn-fe…-djui…` suffix — the job name and
-the matrix already say that — so they are `sm64iquedx-linux-x86_64` /
-`-linux-aarch64` / `-windows-x86_64` / `-macos-<arch>` / `-android`.
+the matrix already say that — but they **are split per format**:
+`sm64iquedx-linux-x86_64-deb` / `-rpm` / `-arch` / `-portable`,
+`-linux-aarch64-deb` / `-arch` / `-portable`, `-windows-x86_64-setup` /
+`-portable`, `-macos-<arch>-dmg` / `-app`, `-android-apk`. An artifact is itself
+a zip, so bundling everything yields a several-hundred-MB download you must
+fetch in full just to get the single `.deb`.
 
 No offline self-tests run in CI: they test the repository, not the artefacts;
 run them locally. The only assertions kept are artefact-level ones: the aarch64

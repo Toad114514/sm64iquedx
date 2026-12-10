@@ -294,15 +294,21 @@ windows / macOS arm64+intel / android），每个都是同一个形状：
 5. 编译。
 6. 打包：要不要打由 `workflow_dispatch` 的 `package_linux` / `package_windows` /
    `package_macos` 三个开关决定（push / PR 时输入不存在，默认全开）。Linux 的
-   Arch 包在 archlinux 容器里跑，因为 `makepkg` 拒绝 root。
-7. 上传 artifact。
+   Arch 包在 Arch 容器里跑，因为 `makepkg` 拒绝 root：x86_64 用官方的
+   `archlinux:latest`，aarch64 用 `menci/archlinuxarm:base-devel` —— 官方镜像
+   只有 amd64 manifest，arm runner 上 `docker run` 会直接报
+   `no matching manifest for linux/arm64/v8`。
+7. 上传 artifact：**一个包一件**，不是全部塞进一件。
 
 打包是**按格式逐个跑**的：哪一种是缺工具或脚本报错，就发一条 `::warning::`
 跳过它，其余格式照常出，job 不会因此变红（编译产物本身是好的，缺的只是安装包）。
 上传那一步只看真实产出的文件，一个都没出来就整步跳过，同样留一条 warning。
-artifact 名不再带 `-cn-fe…-djui…` 后缀 —— 该信息在 job 名与矩阵里已经够用，
-名字就是 `sm64iquedx-linux-x86_64` / `-linux-aarch64` / `-windows-x86_64` /
-`-macos-<arch>` / `-android`。
+
+artifact 名不带 `-cn-fe…-djui…` 后缀 —— 该信息在 job 名与矩阵里已经够用 ——
+但**按格式分开**：`sm64iquedx-linux-x86_64-deb` / `-rpm` / `-arch` / `-portable`，
+`-linux-aarch64-deb` / `-arch` / `-portable`，`-windows-x86_64-setup` /
+`-portable`，`-macos-<arch>-dmg` / `-app`，`-android-apk`。GitHub 的 artifact
+自己就是一个 zip，全部塞在一起会变成几百 MB 的大包，想只下 `.deb` 也得整包拖。
 
 流水线里不放任何离线自测：那些脚本测的是仓库本身而不是产物，要跑就在本机跑。
 保留在流水线里的断言只有产物级的几条：aarch64 的 `.deb` 架构必须是 `arm64`、
