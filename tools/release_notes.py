@@ -38,7 +38,7 @@ PREFIX = re.compile(r"^(feat|fix)(?::\s*|\s+)", re.IGNORECASE)
 
 # artifact 名里的格式尾巴 → 发布包后缀。art 部分保留 <系统>-<架构>。
 ARTIFACT_SUFFIXES = (
-    "-portable", "-setup", "-arch", "-app", "-dmg", "-deb", "-rpm", "-apk",
+    "-portable", "-setup", "-arch", "-app", "-dmg", "-deb", "-rpm", "-apk", "-ipa",
 )
 
 OS_BY_ARTIFACT = {
@@ -58,6 +58,8 @@ OS_BY_ARTIFACT = {
     "sm64iquedx-macos-x86_64-dmg": "老款 Macbook Intel (DMG)",
     "sm64iquedx-macos-x86_64-app": "老款 Macbook Intel (.app)",
     "sm64iquedx-android-apk": "手机端 Android",
+    "sm64iquedx-ios-arm64-ipa": "(DEV) 手机端 iPhone / iPad（实验性 IPA）",
+    "sm64iquedx-ios-aarch64-ipa": "(DEV) 手机端 iPhone / iPad（实验性 IPA）",
 }
 
 
@@ -95,6 +97,8 @@ def asset_name(artifact: str, filename: str, version: str) -> str:
         ext = ".exe"
     elif artifact.endswith("-apk"):
         ext = ".apk"
+    elif artifact.endswith("-ipa"):
+        ext = ".ipa"
     else:  # -portable / -app 都是 zip（.app 打在 zip 里）
         ext = ".zip"
 
@@ -234,7 +238,7 @@ def main() -> int:
     body = ["## Changelog", ""]
     entries = feats + fixes
     body.extend(entries if entries else ["- 本次范围没有 feat / fix 提交"])
-    body.extend(["", "## 安装包", "", "根据你当前的系统和架构选择合适的安装包", "", "| 文件名 | 系统 / 设备 |", "| --- | --- |"])
+    body.extend(["", "## 安装包", "", "根据你当前的系统和架构选择合适的安装包", "", "**注意：标有 (DEV) 标识的打包处于实验性当中，未经任何实机验证（因为作者没有对应设备气哭了）**", "", "| 文件名 | 系统 / 设备 |", "| --- | --- |"])
     body.extend(f"| {filename} | {os_name} |" for _, filename, os_name in rows)
     body.extend(["", f"Full Changelog: {compare}", ""])
     text = "\n".join(body)

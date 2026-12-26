@@ -7,6 +7,8 @@ name: Build
 #   windows      windows-latest     x86_64          → 编译
 #   macos        macos-latest       arm64 + x86_64  → 编译
 #   android      ubuntu-22.04       arm64-v8a / x86_64 → apk
+#   ios          macos-latest       arm64           → 无签名 ipa（实验性，
+#                                                      上游用 LeoManrique/sm64coopdx-ios）
 #
 # 编译完要不要出安装包，由 workflow_dispatch 的三个 package_* 开关决定
 # （push / PR 触发时输入不存在，默认全开）：
@@ -69,6 +71,11 @@ on:
         description: 'macOS 打包（dmg + .app 的 zip）'
         type: boolean
         default: true
+      ios_ref:
+        description: 'iOS 上游 commit/tag/分支（留空用 upstream.txt 的 ios-commit）'
+        required: false
+        default: ''
+        type: string
       skip_preflight:
         description: '跳过补丁兼容性预检（仅用于明知上游漂移仍要出包）'
         type: boolean
@@ -96,7 +103,7 @@ env:
   IQDX_PKG_MACOS: ${{ github.event.inputs.package_macos || 'true' }}
 
 jobs:
-  # 先验补丁兼容性：不通过就不启动任何编译 job，省掉五个平台的无效构建。
+  # 先验补丁兼容性：不通过就不启动任何编译 job，省掉各平台的无效构建。
   # preflight 只在补丁/上游基线变化时跑，可用 workflow_dispatch 的
   # skip_preflight 显式跳过（比如明知上游漂移仍要出包）。
   preflight:
@@ -775,6 +782,177 @@ jobs:
           name: sm64iquedx-macos-${{ matrix.arch }}-app
           path: ${{ env.IQDX_FILE_ZIP }}
           if-no-files-found: warn
+          retention-days: 14
+
+  # ── iOS（实验性）───────────────────────────────────────────────────────────
+  # 上游是 LeoManrique/sm64coopdx-ios（iOS/iPadOS 原生移植 fork，不是 coop-deluxe
+  # 本家）。先跑一次桌面 gmake 生成 build/us_pc 资源，再用 CMake 的 Xcode
+  # generator 编 iphoneos/arm64、无签名打 ipa；打包走 tools/package.sh -f ipa。
+  build-ios:
+    name: iOS arm64（实验性）
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout sm64iquedx
+        uses: actions/checkout@v4
+        with:
+          path: sm64iquedx
+
+      - name: 解析上游 pin 与编译选项
+        id: pin
+        env:
+          IOS_REF_INPUT: ${{ github.event.inputs.ios_ref }}
+        run: |
+          sha=$(sed -n 's/^djmd_commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$sha" ] || { echo "::error::upstream.txt 里没有 djmd_commit"; exit 1; }
+          echo "IQDX_DJMD_SHA=$sha" >> "$GITHUB_ENV"
+
+          fe="$IQDX_FRONTEND"
+          if [ "$IQDX_CHINESE" != '汉化版' ] && [ "$fe" = 'true' ]; then
+            echo "::warning::sm64iquedx 的补丁以汉化版上游为基线，原版上游装不上；本次自动关闭前端入口"
+            fe=false
+          fi
+          echo "IQDX_APPLY_FE=$fe" >> "$GITHUB_ENV"
+
+          repo=$(sed -n 's/^ios-repo[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          ref=$(sed -n 's/^ios-commit[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' sm64iquedx/upstream.txt | head -n 1 | tr -d '\r')
+          [ -n "$repo" ] || { echo "::error::upstream.txt 里没有 ios-repo"; exit 1; }
+          [ -n "$ref" ] || { echo "::error::upstream.txt 里没有 ios-commit"; exit 1; }
+          [ -n "$version" ] || { echo "::error::upstream.txt 里没有 version"; exit 1; }
+          if [ -n "$IOS_REF_INPUT" ]; then
+            echo "ios_ref 输入覆盖 pin：${IOS_REF_INPUT}（默认 ${ref}）"
+            ref="$IOS_REF_INPUT"
+          fi
+          {
+            echo "repo=$repo"
+            echo "ref=$ref"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "上游=iOS($repo @ $ref) ｜ 前端=$fe ｜ djui_modern=$IQDX_DJUI ｜ djui_modern@$sha"
+
+      - name: Checkout iOS 上游（sm64coopdx-ios）
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pin.outputs.repo }}
+          ref: ${{ steps.pin.outputs.ref }}
+          path: sm64coopdx
+
+      - name: 安装依赖
+        run: |
+          # iOS SDK 不在就直说，别等 CMake 报一长串
+          brew install make pkg-config sdl2 glew coreutils cmake
+          xcrun --sdk iphoneos --show-sdk-path >/dev/null
+
+      - name: 安装 djui_modern
+        if: env.IQDX_DJUI == 'true'
+        run: |
+          git clone --quiet https://github.com/Shangshanruo666/djui_modern djui_modern
+          git -C djui_modern checkout --quiet "$IQDX_DJMD_SHA"
+          mkdir -p sm64coopdx/src/pc/djui_modern
+          cp -r djui_modern/. sm64coopdx/src/pc/djui_modern/
+          rm -rf sm64coopdx/src/pc/djui_modern/.git
+          sh sm64coopdx/src/pc/djui_modern/install.sh --root sm64coopdx --no-submodule
+
+      - name: 安装 sm64iquedx
+        if: env.IQDX_APPLY_FE == 'true'
+        run: |
+          mkdir -p sm64coopdx/src/pc/sm64iquedx
+          cp -r sm64iquedx/. sm64coopdx/src/pc/sm64iquedx/
+          rm -rf sm64coopdx/src/pc/sm64iquedx/.git
+          extra=""
+          [ "$IQDX_DJUI" = 'true' ] && extra="--djui_modern"
+          # iOS 移植不在四个预检目标里：先严格 dry-run，补丁漂移在安装阶段就红
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx \
+            --dry-run --strict $extra
+          sh sm64coopdx/src/pc/sm64iquedx/tools/patch.sh --root sm64coopdx $extra
+
+      - name: 生成桌面资源（build/us_pc，供 iOS CMake 使用）
+        working-directory: sm64coopdx
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/usr/local/lib/pkgconfig
+        run: |
+          # 上游 build_ios.sh 的 desktop 步骤也是先跑桌面 make；这里直接 gmake，
+          # 跳过它那个要求 baserom.us.z64 的 check_prerequisites。
+          gmake OSX_BUILD=1 -j"$(sysctl -n hw.ncpu)"
+
+      - name: 准备 SDL2 源码（iOS 静态库）
+        run: |
+          # sdl2-ios-uiscene.patch 在 SDL2 2.32.10 上可干净应用（2.30.9 不行）
+          sdl=2.32.10
+          dest=sm64coopdx/lib/SDL2-source
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          curl -fsSL \
+            "https://github.com/libsdl-org/SDL/releases/download/release-${sdl}/SDL2-${sdl}.tar.gz" \
+            | tar -xz --strip-components=1 -C "$dest"
+
+      - name: 接入 CMake（补上模块 C++ 源）
+        if: env.IQDX_APPLY_FE == 'true'
+        run: |
+          # iOS 的 CMakeLists 用 GLOB_RECURSE 收 .c，会自动吃下模块和 djui_modern
+          # 的所有 C 文件；.cpp 只有显式清单，这里把模块的 ROM 查找器加进去。
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("sm64coopdx/CMakeLists.txt")
+          s = p.read_text(encoding="utf-8")
+          add = "    ${GAME_ROOT}/src/pc/sm64iquedx/src/sm64iquedx_rom_finder.cpp\n"
+          needle = "    ${GAME_ROOT}/src/pc/rom_checker.cpp\n"
+          if add not in s:
+              if needle not in s:
+                  raise SystemExit("CMakeLists.txt 的 SRC_CPP_FILES 段变了，找不到 rom_checker.cpp")
+              s = s.replace(needle, needle + add, 1)
+              p.write_text(s, encoding="utf-8")
+          PY
+          grep -n 'sm64iquedx_rom_finder.cpp' sm64coopdx/CMakeLists.txt
+
+      - name: 配置 Xcode iOS 工程
+        working-directory: sm64coopdx
+        env:
+          IQDX_VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          cmake -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DIOS_MARKETING_VERSION="$IQDX_VERSION"
+
+      - name: 编译 iOS（无签名）
+        working-directory: sm64coopdx
+        env:
+          IQDX_VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          cmake --build build-ios --config Release -- \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$IQDX_VERSION"
+          app=build-ios/Release-iphoneos/sm64coopdx.app
+          [ -d "$app" ] || {
+            echo "::error::没产出 $app"
+            find build-ios -maxdepth 3 -name '*.app' 2>/dev/null || true
+            exit 1
+          }
+          file "$app/sm64coopdx"
+
+      - name: 打包未签名 IPA
+        working-directory: sm64coopdx
+        env:
+          IQDX_VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          # 用 checkout 的模块跑 package.sh（模块没装进源码树时也能打包）
+          sh ../sm64iquedx/tools/package.sh --root "$PWD" -f ipa \
+            --build "$PWD/build-ios" --version "$IQDX_VERSION"
+          ipa="sm64iquedx-${IQDX_VERSION}-ios-arm64.ipa"
+          [ -f "$ipa" ] || { echo "::error::没生成 $ipa"; exit 1; }
+          ls -lh "$ipa"
+          echo "IQDX_IPA_PATH=sm64coopdx/$ipa" >> "$GITHUB_ENV"
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          # 沿用 sm64iquedx-<平台>-<架构>-<格式> 约定，release_notes.py 才能统一命名
+          name: sm64iquedx-ios-arm64-ipa
+          path: ${{ env.IQDX_IPA_PATH }}
+          if-no-files-found: error
           retention-days: 14
 
   # ── Android ─────────────────────────────────────────────────────────────────
