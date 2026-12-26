@@ -497,9 +497,11 @@ jobs:
         with:
           msystem: mingw64
           update: true
+          # GCC 16 把 libatomic 拆成了 gcc 的可选依赖，不装链接时找不到 -latomic
           install: >-
             git make zip unzip curl python3 patch
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-libatomic
             mingw-w64-x86_64-glew
             mingw-w64-x86_64-SDL2
 
