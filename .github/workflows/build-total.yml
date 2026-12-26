@@ -821,6 +821,21 @@ jobs:
           [ -n "$repo" ] || { echo "::error::upstream.txt 里没有 ios-repo"; exit 1; }
           [ -n "$ref" ] || { echo "::error::upstream.txt 里没有 ios-commit"; exit 1; }
           [ -n "$version" ] || { echo "::error::upstream.txt 里没有 version"; exit 1; }
+          # actions/checkout 的 repository 只接受 owner/repo，不接受完整 URL；
+          # upstream.txt 里按惯例写的是 https://github.com/owner/repo，这里归一化。
+          case "$repo" in
+            https://github.com/*) repo=${repo#https://github.com/} ;;
+            http://github.com/*)  repo=${repo#http://github.com/} ;;
+          esac
+          repo=${repo%.git}
+          repo=${repo%/}
+          owner=${repo%%/*}
+          name=${repo#*/}
+          [ "$repo" != "$owner" ] && [ -n "$owner" ] && [ -n "$name" ] \
+            && [ "${name#*/}" = "$name" ] || {
+            echo "::error::ios-repo 不是 owner/repo 或 https://github.com/owner/repo：$repo"
+            exit 1
+          }
           if [ -n "$IOS_REF_INPUT" ]; then
             echo "ios_ref 输入覆盖 pin：${IOS_REF_INPUT}（默认 ${ref}）"
             ref="$IOS_REF_INPUT"
