@@ -22,7 +22,7 @@
   #define MyOutputDir "."
 #endif
 
-#define MyAppName "神游马力欧64CoopDX"
+#define MyAppName "超级马力欧64CoopDX"
 #define MyAppShortName "SM64 Coop Deluxe"
 #define MyAppPublisher "sm64iquedx"
 #define MyAppExeName "sm64coopdx.exe"
