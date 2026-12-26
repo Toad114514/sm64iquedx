@@ -3,9 +3,11 @@ name: Patch preflight
 # 补丁预检：不编译，只把 patches/ 装到 upstream.txt 钉住的那个 commit 上，
 # 逐条 `git apply --check`。
 #
-# 独立成一条可复用流水线，两处使用：
-#   · 定时任务 / 改补丁时单独跑，当「上游动了」的哨兵，几十秒到几分钟就红；
-#   · build-total.yml 通过 workflow_call 在编译前调用，补丁兼容性不过就不开构建。
+# 只保留两个独立入口：
+#   · schedule：每周一次，上游漂移的哨兵；
+#   · workflow_dispatch：手动单独跑。
+# push / pull_request 不再单独触发——build-total.yml 在那两种事件里已经通过
+# workflow_call 调用本流水线（编译前先过预检），再加独立触发就会一次改动跑两回。
 #
 # 四个目标：原版 CoopDX、汉化版、Android 原版、Android 汉化版。
 # 都是 depth=1 浅取，不拉历史。
@@ -14,23 +16,6 @@ on:
   workflow_call:
   schedule:
     - cron: '0 3 * * 1'      # 每周一 03:00 UTC
-  push:
-    paths:
-      - 'patches/**'
-      - 'install.sh'
-      - 'upstream.txt'
-      - 'tools/patch.sh'
-      - 'tools/preflight.sh'
-      - 'tools/make_patches.py'
-      - '.github/workflows/preflight.yml'
-  pull_request:
-    paths:
-      - 'patches/**'
-      - 'install.sh'
-      - 'upstream.txt'
-      - 'tools/patch.sh'
-      - 'tools/preflight.sh'
-      - 'tools/make_patches.py'
 
 permissions:
   contents: read
