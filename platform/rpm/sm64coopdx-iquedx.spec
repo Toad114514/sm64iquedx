@@ -22,8 +22,8 @@
 Name:           sm64coopdx-iquedx
 Version:        %{ver}
 Release:        1%{?dist}
-Summary:        Super Mario 64 Co-op Deluxe with iQue Chinese text support
-Summary(zh_CN): 带神游（iQue）简体中文文本包的超级马力欧 64 联机豪华版
+Summary:        Super Mario 64 Co-op Deluxe
+Summary(zh_CN): 超级马力欧64CoopDX
 License:        MIT
 Group:          Amusements/Games
 URL:            https://github.com/Toad114514/sm64iquedx
@@ -55,16 +55,10 @@ Requires:       libstdc++
 
 %description
 Super Mario 64 Co-op Deluxe patched with the iQue (Shenyou) Simplified Chinese
-text pack, bundled with iQue glyph tables and localised textures.
-
-The game itself lives in /opt/sm64coopdx-iquedx together with a freedesktop
-launcher and icon. A ROM is required to play and is NOT included.
+text pack.
 
 %description -l zh_CN
-带神游（iQue）简体中文文本包的超级马力欧 64 联机豪华版，附神游字模与本地化贴图。
-
-游戏本体安装在 /opt/sm64coopdx-iquedx，并附带 freedesktop 启动器与图标。
-启动需要自备 ROM，包里不包含任何 ROM。
+带神游（iQue）简体中文文本包的超级马力欧 64 联机豪华版。
 
 %prep
 # 没有源码可解包：%{stage} 是上游脚本铺好的目录。

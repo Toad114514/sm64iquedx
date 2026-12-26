@@ -72,8 +72,8 @@ cp -a "$dist/." "$app/Contents/MacOS/" ||
     cp -R "$dist/." "$app/Contents/MacOS/"
 chmod +x "$app/Contents/MacOS/sm64coopdx"
 
-sed -e "s|@BUNDLE_NAME@|SM64CoopDeluxe|g" \
-    -e "s|@BUNDLE_DISPLAY_NAME@|Super Mario 64 Co-op Deluxe (iQue)|g" \
+sed -e "s|@BUNDLE_NAME@|SM64CoopDeluxeCN|g" \
+    -e "s|@BUNDLE_DISPLAY_NAME@|Super Mario 64 CoopDX CN|g" \
     -e "s|@BUNDLE_ID@|io.github.toad114514.sm64coopdx-iquedx|g" \
     -e "s|@EXECUTABLE@|sm64coopdx|g" \
     -e "s|@VERSION@|$version|g" \

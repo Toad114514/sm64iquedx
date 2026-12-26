@@ -10,7 +10,7 @@
 pkgname=sm64coopdx-iquedx
 pkgver=${IQDX_VERSION:-1.5.1}
 pkgrel=1
-pkgdesc="带神游（iQue）简体中文文本包的 Super Mario 64 Co-op Deluxe"
+pkgdesc="超级马力欧64CoopDX"
 arch=('x86_64' 'aarch64')
 url="https://github.com/toad114514/ique-deluxe"
 license=('MIT')
