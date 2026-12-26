@@ -33,6 +33,25 @@ u32 sm64iquedx_djui_modern_font_cp_for_code(u16 code) {
     return djui_modern_iquedx_cp_for_code(code);
 }
 
+u16 sm64iquedx_djui_modern_font_ligature(const char* text, s32* consumedBytes) {
+    if (consumedBytes != NULL) { *consumedBytes = 0; }
+    if (!gSm64IqueDxDjuiModernFontActive || gSm64IqueDxDjuiFontActive
+        || text == NULL || !djui_modern_iquedx_available()) {
+        return 0;
+    }
+    return djui_modern_iquedx_ligature_for_text(text, consumedBytes);
+}
+
+u8 sm64iquedx_djui_modern_font_code_cells(u16 code) {
+    if (!gSm64IqueDxDjuiModernFontActive || gSm64IqueDxDjuiFontActive
+        || code < SM64IQUEDX_DJUI_MODERN_FONT_CODE_BASE
+        || !djui_modern_iquedx_available()) {
+        return 1;
+    }
+    const u8 cells = djui_modern_iquedx_code_cells(code);
+    return (cells >= 1) ? cells : 1;
+}
+
 bool sm64iquedx_djui_modern_font_render_char(u16 code) {
     // 只有文本字库（djui_modern）真正生效时才画：DJUI 中文字库也在用 0x1000
     // 起的码段，不做这个判断会把 Unifont 码当成 djui_modern 的格号画成乱码。
@@ -70,6 +89,17 @@ u16 sm64iquedx_djui_modern_font_code_for_cp(u32 cp) {
 u32 sm64iquedx_djui_modern_font_cp_for_code(u16 code) {
     (void) code;
     return 0;
+}
+
+u16 sm64iquedx_djui_modern_font_ligature(const char* text, s32* consumedBytes) {
+    (void) text;
+    if (consumedBytes != NULL) { *consumedBytes = 0; }
+    return 0;
+}
+
+u8 sm64iquedx_djui_modern_font_code_cells(u16 code) {
+    (void) code;
+    return 1;
 }
 
 bool sm64iquedx_djui_modern_font_render_char(u16 code) {

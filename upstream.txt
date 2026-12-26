@@ -22,4 +22,4 @@ android-cn-commit = c705efa2177c623cb14113eeb6683313ae410d3a
 
 # 配套模块。
 djmd_repo = https://github.com/Shangshanruo666/djui_modern
-djmd_commit = 4e0f7f4685b4e019a9cc59c8a8fef9b7c1fb9a1a
+djmd_commit = 78fad61e5383a09ebee24f6417198b7095135a40

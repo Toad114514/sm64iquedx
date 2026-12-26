@@ -160,13 +160,20 @@ void sm64iquedx_draw_glyph_rect_scaled(s32 x, s32 y, u16 code, s32 cell) {
                         (SM64IQUEDX_GLYPH_W << 10) / cell, (SM64IQUEDX_GLYPH_H << 10) / cell);
 }
 
+u8 sm64iquedx_char_cells(u16 code) {
+    if (sm64iquedx_glyph_is_vanilla(code)) { return 1; }
+    return sm64iquedx_djui_modern_font_code_cells(code);
+}
+
 f32 sm64iquedx_char_width(u16 code) {
     // Codes served by the vanilla 8px font (0x00xx, plus the bit-15
     // equivalents) advance by the vanilla width, not a full CJK cell.
     if (sm64iquedx_glyph_is_vanilla(code)) {
         return (f32)gDialogCharWidths[sm64iquedx_glyph_vanilla_byte(code)];
     }
-    return (f32)SM64IQUEDX_GLYPH_W; // CJK glyphs are full-width.
+    // CJK glyphs are full-width; a ligature keeps the cells of the replaced
+    // characters so the layout does not change.
+    return (f32)(SM64IQUEDX_GLYPH_W * sm64iquedx_char_cells(code));
 }
 
 // True for codes available in the vanilla 8px font.

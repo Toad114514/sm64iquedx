@@ -6,6 +6,7 @@
 #include "game/segment2.h"
 #include "sm64iquedx.h"
 #include "sm64iquedx_djui_modern_font.h"
+#include "sm64iquedx_font.h"
 #include "sm64iquedx_unicode.h"
 #include "sm64iquedx_unifont.h"
 #include "data/unicode_map.h"
@@ -161,6 +162,20 @@ Sm64IqueDxChar sm64iquedx_read_char(const u8 *str, s32 index) {
             ch.kind = SM64IQUEDX_CHAR_NARROW;
             ch.ascii = (u8) cp;
             return ch;
+        }
+
+        // djui_modern 接口字体的 OpenType 连字：命中时整个连字序列作为
+        // 一个宽字符，length 覆盖全部码点；排版宽度按字格数计算，不变。
+        {
+            s32 consumed = 0;
+            u16 ligCode = sm64iquedx_djui_modern_font_ligature(
+                (const char *) (str + index), &consumed);
+            if (ligCode != 0 && consumed > 0) {
+                ch.kind = SM64IQUEDX_CHAR_WIDE;
+                ch.code = ligCode;
+                ch.length = consumed;
+                return ch;
+            }
         }
 
         ch.code = sm64iquedx_unicode_to_code(cp);
@@ -786,7 +801,7 @@ bool sm64iquedx_text_is_utf8(const u8 *str) {
 f32 sm64iquedx_char_width_of(const Sm64IqueDxChar *ch, const u8 *vanillaWidths) {
     switch (ch->kind) {
         case SM64IQUEDX_CHAR_WIDE:
-            return (f32) SM64IQUEDX_GLYPH_W_E;
+            return (f32) (SM64IQUEDX_GLYPH_W_E * sm64iquedx_char_cells(ch->code));
         case SM64IQUEDX_CHAR_NARROW:
             return (f32) vanillaWidths[sm64iquedx_ascii_to_dialog_char(ch->ascii)];
         case SM64IQUEDX_CHAR_MISSING:

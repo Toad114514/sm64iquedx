@@ -18,6 +18,9 @@ void sm64iquedx_draw_glyph_rect(s32 x, s32 y, u16 code);
 void sm64iquedx_draw_glyph_rect_scaled(s32 x, s32 y, u16 code, s32 cell);
 f32 sm64iquedx_char_width(u16 code);
 
+// 字形码占用的全角字格数（由 djui_modern 按字形 advance 四舍五入，至少 1 格）。
+u8 sm64iquedx_char_cells(u16 code);
+
 // Coloured CJK title font.
 //
 // A separate typeface from the IA8 dialog font. The iQue ROM ships 124

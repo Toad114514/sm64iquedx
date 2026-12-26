@@ -24,8 +24,15 @@ bool sm64iquedx_djui_modern_font_available(void);
 // 码点对应的字形码；字体里没有这个字时返回 0。
 u16 sm64iquedx_djui_modern_font_code_for_cp(u32 cp);
 
-// 字形码对应的码点；未知时返回 0。
+// 字形码对应的码点；未知时返回 0。连字字形码返回其首码点。
 u32 sm64iquedx_djui_modern_font_cp_for_code(u16 code);
+
+// 在 UTF-8 文本 text 处按 djui_modern 的 OpenType 连字设置匹配连字。
+// 成功返回连字字形码，*consumedBytes 为消耗的字节数；未匹配返回 0。
+u16 sm64iquedx_djui_modern_font_ligature(const char* text, s32* consumedBytes);
+
+// 字形码占用的全角字格数（按字形 advance 四舍五入，至少 1 格）。
+u8 sm64iquedx_djui_modern_font_code_cells(u16 code);
 
 // 在当前光标矩阵下绘制一个字格（菜单/对话框路径）。
 // 返回 true 表示已由 djui_modern 绘制，false 时调用方继续走自己的管线。
