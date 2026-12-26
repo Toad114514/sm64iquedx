@@ -11,7 +11,7 @@
 ;    改完可以用 `head -c 3 file | od -An -tx1` 确认是 ef bb bf（mkexe.sh 会查）。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.0.0"
+  #define MyAppVersion "1.5.1"
 #endif
 
 #ifndef MySourceDir
@@ -22,7 +22,7 @@
   #define MyOutputDir "."
 #endif
 
-#define MyAppName "Super Mario 64 Coop Deluxe（神游汉化版）"
+#define MyAppName "神游马力欧64CoopDX"
 #define MyAppShortName "SM64 Coop Deluxe"
 #define MyAppPublisher "sm64iquedx"
 #define MyAppExeName "sm64coopdx.exe"
@@ -35,7 +35,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppShortName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\sm64coopdx-iquedx
-DefaultGroupName={#MyAppShortName} 神游汉化
+DefaultGroupName={#MyAppShortName}
 DisableProgramGroupPage=yes
 ; 允许不提权装到当前用户目录（不写注册表全局项、不碰 Program Files 就不需要 UAC）
 PrivilegesRequired=lowest
@@ -49,7 +49,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#MyAppExeName}
-UninstallDisplayName={#MyAppShortName} 神游汉化
+UninstallDisplayName={#MyAppShortName}
 SetupLogging=yes
 ; 装完不需要立刻重启
 RestartIfNeededByRun=no
@@ -77,9 +77,9 @@ Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 [Icons]
 ; WorkingDir 必须写：从开始菜单/桌面启动时进程的工作目录不是游戏目录，
 ; 而 Windows 版部分资源是按相对路径找的。
-Name: "{group}\{#MyAppShortName} 神游汉化"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\{#MyAppShortName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 Name: "{group}\卸载 {#MyAppShortName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppShortName} 神游汉化"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppShortName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "立即启动游戏"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "启动游戏"; Flags: nowait postinstall skipifsilent
