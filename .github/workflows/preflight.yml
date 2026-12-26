@@ -9,8 +9,6 @@ name: Patch preflight
 #
 # 四个目标：原版 CoopDX、汉化版、Android 原版、Android 汉化版。
 # 都是 depth=1 浅取，不拉历史。
-#
-# 也可被 build-total.yml 通过 workflow_call 调用：补丁兼容性不过就不开始构建。
 on:
   workflow_dispatch:
   workflow_call:
@@ -38,7 +36,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: preflight-${{ github.ref }}
+  # 必须带上 github.workflow：被 build-total.yml 通过 workflow_call 调用时，
+  # github.workflow 是调用方的名字（Build），与独立运行的 Patch preflight
+  # 分属不同组；否则两边共用 preflight-<ref>，独立预检会被调用的那一份
+  # 以 cancel-in-progress 直接冲掉（表现为 Patch preflight 一启动就 cancelled）。
+  group: ${{ github.workflow }}-preflight-${{ github.ref }}
   cancel-in-progress: true
 
 env:
