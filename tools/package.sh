@@ -63,10 +63,12 @@ while [ $# -gt 0 ]; do
             cat <<'EOF'
 用法: sh tools/package.sh [选项]
 
-  -f, --format <格式>   auto|all|deb|rpm|arch|mac|setup|zip|no（默认 auto）
-                        （zip：macOS 上是 .app 的 zip，其它平台是摊平目录 zip）
+  -f, --format <格式>   auto|all|deb|rpm|arch|mac|setup|zip|ipa|no（默认 auto）
+                        （zip：macOS 上是 .app 的 zip，其它平台是摊平目录 zip；
+                         ipa：把 Xcode 产出的 build-ios/.../sm64coopdx.app 打成未签名 .ipa）
       --root <目录>     sm64coopdx 源码树（默认从模块位置向上找）
-      --build <目录>    构建目录（默认 <源码树>/build/us_pc，找不到试 build-*/us_pc）
+      --build <目录>    构建目录（默认 <源码树>/build/us_pc，找不到试 build-*/us_pc；
+                         ipa 格式默认 <源码树>/build-ios，也可以直接给 .app 路径）
       --dist <目录>     成品目录（默认 <源码树>/dist）
       --version <版本>  包版本（默认读 upstream.txt 的 version）
       --apk             Android：把 Gradle 产出的 apk 收进 dist/
@@ -79,8 +81,8 @@ done
 
 # 格式先校验：否则会白收集一遍 dist 才报错
 case "$FORMAT" in
-    auto|all|deb|rpm|arch|mac|setup|zip|no) ;;
-    *) die "未知格式：${FORMAT}（auto|all|deb|rpm|arch|mac|setup|zip|no）" ;;
+    auto|all|deb|rpm|arch|mac|setup|zip|ipa|no) ;;
+    *) die "未知格式：${FORMAT}（auto|all|deb|rpm|arch|mac|setup|zip|ipa|no）" ;;
 esac
 
 # 默认源码树：模块通常装在 <树>/src/pc/sm64iquedx，向内最多找三层兜底
@@ -102,8 +104,13 @@ ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
 
 # 默认构建目录：常规是 build/us_pc；本仓库历史上有过 build-tas / build-derect /
 # build-iquedx 等自定义 BUILD_DIR_BASE，找不到就按 us_pc 兜底扫一遍。
+# ipa 是 Xcode 的产物（build-ios/.../sm64coopdx.app），不跟 build/us_pc 混。
 if [ -z "$BUILD" ]; then
-    if [ -d "$ROOT/build/us_pc" ]; then
+    if [ "$FORMAT" = "ipa" ]; then
+        for d in "$ROOT/build-ios" "$ROOT"/build-ios*/; do
+            [ -d "$d" ] && { BUILD=$d; break; }
+        done
+    elif [ -d "$ROOT/build/us_pc" ]; then
         BUILD="$ROOT/build/us_pc"
     else
         for d in "$ROOT"/build*/us_pc; do
@@ -111,8 +118,9 @@ if [ -z "$BUILD" ]; then
         done
     fi
 fi
-# Android 只收 APK，不需要编译目录；桌面端才要求构建目录存在
-if [ "$COLLECT_APK" -eq 0 ]; then
+# Android 只收 APK、ipa 只打 Xcode 的 .app，都不需要桌面构建目录；
+# 桌面端才要求构建目录存在
+if [ "$COLLECT_APK" -eq 0 ] && [ "$FORMAT" != "ipa" ]; then
     [ -n "$BUILD" ] && [ -d "$BUILD" ] || die "找不到构建目录（先编译，或用 --build 指定）"
 fi
 
@@ -125,7 +133,7 @@ fi
 [ -n "$DIST" ] || DIST="$ROOT/dist"
 
 say "源码树：$ROOT"
-say "构建目录：$BUILD"
+say "构建目录：${BUILD:-(未找到)}"
 say "成品目录：$DIST"
 say "版本：$VERSION"
 
@@ -221,7 +229,7 @@ do_package() {
         no|"") return 0 ;;
     esac
 
-    if [ ! -d "$DIST" ]; then
+    if [ "$1" != "ipa" ] && [ ! -d "$DIST" ]; then
         warn "成品目录不存在，跳过打包：$DIST"
         return 0
     fi
@@ -264,6 +272,10 @@ do_package() {
             esac
             run_pkg sh "$module/platform/windows/mkexe.sh" "$DIST" "$VERSION"
             ;;
+        ipa)
+            step "打包未签名 iOS .ipa"
+            run_pkg sh "$module/platform/ios/mkipa.sh" "$BUILD" "$VERSION"
+            ;;
         zip)
             # macOS 的「便携包」是一个 .app：bundle 才是双击即开的单位，摊平
             # 目录在那里只是一堆文件（没有 Info.plist / 图标 / 签名，Gatekeeper
@@ -285,7 +297,7 @@ do_package() {
             info "  sudo sh $module/platform/freedesktop/install.sh"
             ;;
         *)
-            die "未知格式：$1（auto|all|deb|rpm|arch|mac|setup|zip|no）"
+            die "未知格式：$1（auto|all|deb|rpm|arch|mac|setup|zip|ipa|no）"
             ;;
     esac
 }
@@ -348,7 +360,8 @@ detect_package() {
 # ── 3. 执行 ─────────────────────────────────────────────────────────────────
 if [ "$COLLECT_APK" -eq 1 ]; then
     collect_apk
-else
+elif [ "$FORMAT" != "ipa" ]; then
+    # ipa 直接从 Xcode 的 .app 打，不需要桌面那套 dist/ 成品收集
     collect_dist
 fi
 
