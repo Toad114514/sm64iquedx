@@ -3,7 +3,7 @@ name: Release
 # 手动触发的发布流水线：复用 build-total.yml 的编译/打包产物，发布 GitHub Release。
 # 正文用 tools/release_notes.py 生成：
 #   ## Changelog   （范围内 feat/fix 提交 + 短哈希）
-#   ## 安装        （文件名 / 适用系统表格）
+#   ## 安装包      （文件名 / 适用系统 / MD5 表格）
 #   Full Changelog: BASE...TAG
 #
 # 产物从最近一次成功的 Build（build-total.yml）运行下载；可用 build_run_id

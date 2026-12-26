@@ -19,14 +19,15 @@ release-artifacts/<artifact_name>/ 下的原始文件名。若给 --artifacts-di
     ...
     fix: xxx (def5678)
 
-    ## 安装
-    | 文件名 | 系统 / 设备 |
-    | --- | --- |
-    | sm64iquedx-1.5.1-linux-x86_64.deb | PC Debian 系 Linux |
+    ## 安装包
+    | 文件名 | 系统 / 设备 | MD5 |
+    | --- | --- | --- |
+    | sm64iquedx-1.5.1-linux-x86_64.deb | PC Debian 系 Linux | <md5> |
 
     Full Changelog: https://github.com/OWNER/REPO/compare/BASE...TAG
 """
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -115,6 +116,14 @@ def asset_name(artifact: str, filename: str, version: str) -> str:
     system_arch = system_arch.replace("-arm64", "-aarch64")
 
     return f"sm64iquedx-{version}-{system_arch}{ext}"
+
+
+def md5_file(path: Path) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def git(*args: str) -> str:
@@ -219,8 +228,9 @@ def main() -> int:
                 print(f"::error::发布包重名: {staged[name]} 和 {artifact}/{filename} 都映射到 {name}", file=sys.stderr)
                 return 1
             staged[name] = f"{artifact}/{filename}"
+            src = Path(args.artifacts_dir) / artifact / filename if args.artifacts_dir else None
+            dst = None
             if args.artifacts_dir and args.stage_dir:
-                src = Path(args.artifacts_dir) / artifact / filename
                 if not src.is_file():
                     print(f"::error::找不到产物: {src}", file=sys.stderr)
                     return 1
@@ -228,7 +238,9 @@ def main() -> int:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
                 print(f"  统一命名: {artifact}/{filename} → {dst}")
-            rows.append((name, name.replace("|", "\\|"), os_for(artifact)))
+            md5_path = dst if dst is not None else src
+            md5 = md5_file(md5_path) if md5_path is not None and md5_path.is_file() else ""
+            rows.append((name, name.replace("|", "\\|"), os_for(artifact), md5))
     rows.sort()
 
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
@@ -238,8 +250,8 @@ def main() -> int:
     body = ["## Changelog", ""]
     entries = feats + fixes
     body.extend(entries if entries else ["- 本次范围没有 feat / fix 提交"])
-    body.extend(["", "## 安装包", "", "根据你当前的系统和架构选择合适的安装包", "", "**注意：标有 (DEV) 标识的打包处于实验性当中，未经任何实机验证（因为作者没有对应设备气哭了）**", "", "| 文件名 | 系统 / 设备 |", "| --- | --- |"])
-    body.extend(f"| {filename} | {os_name} |" for _, filename, os_name in rows)
+    body.extend(["", "## 安装包", "", "根据你当前的系统和架构选择合适的安装包", "", "**注意：标有 (DEV) 标识的打包处于实验性当中，未经任何实机验证（因为作者没有对应设备气哭了）**", "", "| 文件名 | 系统 / 设备 | MD5 |", "| --- | --- | --- |"])
+    body.extend(f"| {filename} | {os_name} | {md5 or '—'} |" for _, filename, os_name, md5 in rows)
     body.extend(["", f"Full Changelog: {compare}", ""])
     text = "\n".join(body)
 
