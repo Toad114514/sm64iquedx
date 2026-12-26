@@ -905,24 +905,42 @@ jobs:
             "https://github.com/libsdl-org/SDL/releases/download/release-${sdl}/SDL2-${sdl}.tar.gz" \
             | tar -xz --strip-components=1 -C "$dest"
 
-      - name: 接入 CMake（补上模块 C++ 源）
+      - name: 接入 CMake（补上模块 C++ 源、排除 tools）
         if: env.IQDX_APPLY_FE == 'true'
         run: |
           # iOS 的 CMakeLists 用 GLOB_RECURSE 收 .c，会自动吃下模块和 djui_modern
           # 的所有 C 文件；.cpp 只有显式清单，这里把模块的 ROM 查找器加进去。
+          # 同时排除 djui_modern/tools/：tools/font_probe.c 也自带一份 stb_truetype
+          # 实现，会被 GLOB_RECURSE 编进去和 djui_modern_font_atlas.c 符号重复。
           python3 - <<'PY'
           from pathlib import Path
           p = Path("sm64coopdx/CMakeLists.txt")
           s = p.read_text(encoding="utf-8")
           add = "    ${GAME_ROOT}/src/pc/sm64iquedx/src/sm64iquedx_rom_finder.cpp\n"
           needle = "    ${GAME_ROOT}/src/pc/rom_checker.cpp\n"
+          changed = False
           if add not in s:
               if needle not in s:
                   raise SystemExit("CMakeLists.txt 的 SRC_CPP_FILES 段变了，找不到 rom_checker.cpp")
               s = s.replace(needle, needle + add, 1)
+              changed = True
+          lines = s.splitlines(keepends=True)
+          filter_line = 'list(FILTER SRC_C_FILES EXCLUDE REGEX "src/pc/djui_modern/tools/")\n'
+          if filter_line not in lines:
+              idx = next(
+                  (i for i, line in enumerate(lines)
+                   if 'list(FILTER SRC_C_FILES EXCLUDE REGEX' in line and '.inc' in line),
+                  None,
+              )
+              if idx is None:
+                  raise SystemExit("CMakeLists.txt 里找不到 SRC_C_FILES 的 .inc 过滤行")
+              lines.insert(idx + 1, filter_line)
+              s = ''.join(lines)
+              changed = True
+          if changed:
               p.write_text(s, encoding="utf-8")
           PY
-          grep -n 'sm64iquedx_rom_finder.cpp' sm64coopdx/CMakeLists.txt
+          grep -nE 'sm64iquedx_rom_finder.cpp|djui_modern/tools' sm64coopdx/CMakeLists.txt
 
       - name: 配置 Xcode iOS 工程
         working-directory: sm64coopdx
